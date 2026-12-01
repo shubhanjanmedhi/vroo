@@ -1,6 +1,11 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- Scanning a group's QR code. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- GPS distance in field tests, only with diagnostics on (spec PS3). vroo_net asks for fine location only up to
+         Android 12, for joining the box, so this lifts that limit. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:remove="android:maxSdkVersion" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <application
         android:label="Vroo"
         android:name=".VrooApplication"

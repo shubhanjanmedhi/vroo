@@ -23,9 +23,10 @@ class ChannelVrooAudio implements VrooAudio {
   });
 
   @override
-  Future<StartResult> start({required String notificationText}) async {
+  Future<StartResult> start({required String notificationText, bool location = false}) async {
     try {
-      final answer = await _methods.invokeMethod<String>('start', {'notificationText': notificationText});
+      final answer =
+          await _methods.invokeMethod<String>('start', {'notificationText': notificationText, 'location': location});
       return _byName(StartResult.values, answer) ?? StartResult.failed;
     } on PlatformException {
       return StartResult.failed;
@@ -73,6 +74,10 @@ AudioEvent? eventFrom(Map<Object?, Object?> m) => switch (m['type']) {
       'route' => RouteChanged(_byName(AudioRoute.values, m['output']) ?? AudioRoute.other, m['name'] as String? ?? '',
           m['rate'] as int? ?? 0),
       'failed' => AudioFailed(m['message'] as String? ?? ''),
+      'location' => switch ((m['lat'], m['lon'])) {
+          (final num lat, final num lon) => LocationFix(lat.toDouble(), lon.toDouble(), (m['accuracy'] as num?)?.round() ?? 0),
+          _ => null,
+        },
       _ => null,
     };
 

@@ -9,6 +9,227 @@
 #include "vectors.h"
 #include "vroo_wire.h"
 
+// ---- The box mesh (vw_mesh_*). Packets are VEC_ENVELOPE with type, ttl, src or seq patched: boxes don't check seals.
+
+static vw_mesh_t m;
+static uint8_t pkt[sizeof VEC_ENVELOPE];
+static const uint8_t MAC_A[6] = {2, 0, 0, 0, 0, 0xA}, MAC_B[6] = {2, 0, 0, 0, 0, 0xB}, MAC_C[6] = {2, 0, 0, 0, 0, 0xC};
+enum { BOX_A = 0xA0A0A0, BOX_B = 0xB0B0B0, BOX_C = 0xC0C0C0, SELF = 0x00123456 };
+
+static void put32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
+}
+
+static vw_box_config_t tag_config(uint8_t first_tag_byte) {
+    vw_box_config_t c;
+    memset(&c, 0, sizeof c);
+    c.has_tag = true;
+    memcpy(c.tag, VEC_GROUP_TAG, 8);
+    c.tag[0] = first_tag_byte;
+    return c;
+}
+
+static void fresh(uint32_t box_id) {
+    vw_box_config_t c = tag_config(VEC_GROUP_TAG[0]);
+    vw_mesh_init(&m, box_id, &c);
+}
+
+static const uint8_t *packet(uint8_t type, uint32_t src, uint32_t seq, uint8_t ttl) {
+    memcpy(pkt, VEC_ENVELOPE, sizeof pkt);
+    pkt[9] = type;
+    pkt[10] = ttl;
+    put32(pkt + 11, src);
+    put32(pkt + 19, seq);
+    return pkt;
+}
+
+// Builds a beacon from box_id stating `tenths`, listing k neighbours (ids[i], rssi -50 - i). Returns its length.
+static size_t beacon(uint8_t *out, uint32_t box_id, uint8_t tenths, uint8_t k, const uint32_t *ids) {
+    memcpy(out, VEC_GROUP_TAG, 8);
+    out[8] = 1;
+    out[9] = VW_BOX_BEACON;
+    put32(out + 10, box_id);
+    out[14] = 0;
+    out[15] = 2;
+    out[16] = tenths;
+    out[17] = k;
+    out[18] = k;
+    for (uint8_t i = 0; i < k; i++) {
+        put32(out + 19 + 5 * i, ids[i]);
+        out[19 + 5 * i + 4] = (uint8_t)(-50 - i);
+    }
+    return 19 + 5u * k;
+}
+
+static vw_result_t hear_beacon(const uint8_t mac[6], uint32_t box_id, int8_t rssi, uint8_t k, const uint32_t *ids,
+                               uint32_t now) {
+    uint8_t b[VW_ESPNOW_MAX];
+    return vw_mesh_from_air(&m, b, beacon(b, box_id, 10, k, ids), mac, rssi, now).result;
+}
+
+static int talkers(uint32_t now) {
+    int n = 0;
+    for (int i = 0; i < VW_MAX_TALKERS; i++) n += m.talkers[i].used && now - m.talkers[i].t_ms <= 1000;
+    return n;
+}
+
+static void mesh_tests(void) {
+    vw_action_t a;
+    // from a phone: a new packet goes to the other phones and the air
+    fresh(SELF);
+    a = vw_mesh_from_phone(&m, VEC_ENVELOPE, sizeof VEC_ENVELOPE, 0);
+    assert(a.result == VW_SEND && a.to_phones && a.to_air && a.ttl == 16);
+    vw_box_config_t ttl3 = {.has_ttl = true, .ttl = 3};
+    vw_mesh_configure(&m, &ttl3);
+    a = vw_mesh_from_phone(&m, packet(3, 9, 1, 16), sizeof pkt, 0);
+    assert(a.result == VW_SEND && a.ttl == 3);
+
+    // from a phone: a copy is a duplicate, and another group's tag is dropped
+    fresh(SELF);
+    vw_mesh_from_phone(&m, VEC_ENVELOPE, sizeof VEC_ENVELOPE, 0);
+    assert(vw_mesh_from_phone(&m, VEC_ENVELOPE, sizeof VEC_ENVELOPE, 1).result == VW_DROP_DUP);
+    memcpy(pkt, VEC_ENVELOPE, sizeof pkt);
+    pkt[0] ^= 0xFF;
+    assert(vw_mesh_from_phone(&m, pkt, sizeof pkt, 2).result == VW_DROP_TAG);
+    assert(m.counts.rx_from_phones == 3 && m.counts.drop_dup == 1 && m.counts.drop_tag == 1);
+    uint8_t big[VW_ESPNOW_MAX + 1];
+    memset(big, 0, sizeof big);
+    memcpy(big, VEC_ENVELOPE, sizeof VEC_ENVELOPE);
+    assert(vw_mesh_from_phone(&m, big, sizeof big, 3).result == VW_DROP_TAG); // too big for ESP-NOW
+
+    // the fifth talker is dropped, but heartbeats from more riders get through
+    fresh(SELF);
+    for (uint32_t src = 1; src <= 4; src++) assert(vw_mesh_from_phone(&m, packet(2, src, 1, 16), sizeof pkt, 0).result == VW_SEND);
+    assert(vw_mesh_from_phone(&m, packet(2, 5, 1, 16), sizeof pkt, 0).result == VW_DROP_CAP && m.counts.drop_cap == 1);
+    assert(vw_mesh_from_air(&m, packet(5, 6, 1, 16), sizeof pkt, MAC_A, -60, 0).result == VW_DROP_CAP); // FILL too
+    assert(vw_mesh_from_phone(&m, packet(3, 5, 2, 16), sizeof pkt, 0).result == VW_SEND);
+    assert(vw_mesh_from_phone(&m, packet(2, 5, 3, 16), sizeof pkt, 1001).result == VW_SEND);
+
+    // a beacon makes a neighbour
+    fresh(SELF);
+    a = vw_mesh_from_air(&m, VEC_BEACON, sizeof VEC_BEACON, MAC_A, -60, 0);
+    assert(a.result == VW_BEACON_SEEN && !a.to_phones && !a.to_air && vw_mesh_neighbours(&m, 0) == 1);
+    assert(m.counts.rx_from_boxes == 0); // beacons aside
+
+    // a bunched group: nobody relays
+    fresh(SELF);
+    uint32_t lists_b[] = {BOX_B, SELF}, lists_a[] = {BOX_A, SELF}, lists_self[] = {SELF};
+    hear_beacon(MAC_A, BOX_A, -60, 2, lists_b, 0);
+    hear_beacon(MAC_B, BOX_B, -60, 2, lists_a, 0);
+    a = vw_mesh_from_air(&m, packet(2, 7, 1, 16), sizeof pkt, MAC_A, -60, 10);
+    assert(a.result == VW_SEND && a.to_phones && !a.to_air && m.counts.rx_from_boxes == 1);
+
+    // down a line: the middle box relays
+    fresh(SELF);
+    hear_beacon(MAC_A, BOX_A, -60, 1, lists_self, 0);
+    hear_beacon(MAC_C, BOX_C, -60, 1, lists_self, 0);
+    a = vw_mesh_from_air(&m, packet(2, 7, 1, 16), sizeof pkt, MAC_A, -60, 10);
+    assert(a.result == VW_SEND && a.to_phones && a.to_air && a.ttl == 15);
+
+    // a sender whose beacon has not been heard is relayed for
+    a = vw_mesh_from_air(&m, packet(2, 7, 2, 16), sizeof pkt, MAC_B, -60, 10);
+    assert(a.to_phones && a.to_air && a.ttl == 15);
+
+    // ttl 1 is never relayed
+    a = vw_mesh_from_air(&m, packet(2, 7, 3, 1), sizeof pkt, MAC_B, -60, 10);
+    assert(a.result == VW_SEND && a.to_phones && !a.to_air);
+
+    // a packet heard back from another box is dropped as a duplicate
+    fresh(SELF);
+    assert(vw_mesh_from_phone(&m, packet(2, 7, 9, 16), sizeof pkt, 0).result == VW_SEND);
+    assert(vw_mesh_from_air(&m, packet(2, 7, 9, 15), sizeof pkt, MAC_A, -60, 5).result == VW_DROP_DUP);
+
+    // another group's beacon or packet changes nothing
+    fresh(SELF);
+    uint8_t foreign[VW_ESPNOW_MAX];
+    memcpy(foreign, VEC_BEACON, sizeof VEC_BEACON);
+    foreign[0] ^= 0xFF;
+    assert(vw_mesh_from_air(&m, foreign, sizeof VEC_BEACON, MAC_A, -60, 0).result == VW_DROP_TAG);
+    memcpy(foreign, packet(2, 7, 1, 16), sizeof pkt);
+    foreign[0] ^= 0xFF;
+    assert(vw_mesh_from_air(&m, foreign, sizeof pkt, MAC_A, -60, 0).result == VW_DROP_TAG);
+    assert(vw_mesh_neighbours(&m, 0) == 0 && talkers(0) == 0 && m.counts.drop_tag == 2 && m.counts.rx_from_boxes == 0);
+
+    // a neighbour that stops beaconing expires
+    fresh(SELF);
+    hear_beacon(MAC_A, BOX_A, -60, 0, NULL, 1000);
+    assert(vw_mesh_neighbours(&m, 1000 + 3500) == 1 && vw_mesh_neighbours(&m, 1000 + 3501) == 0);
+
+    // a beacon whose counts overrun the frame is ignored
+    fresh(SELF);
+    uint8_t bad[VW_ESPNOW_MAX];
+    uint32_t ids[17] = {0};
+    size_t n = beacon(bad, BOX_A, 10, 17, ids);
+    assert(vw_mesh_from_air(&m, bad, n, MAC_A, -60, 0).result == VW_DROP_TAG);
+    n = beacon(bad, BOX_A, 10, 1, ids);
+    bad[18] = 3;
+    assert(vw_mesh_from_air(&m, bad, n, MAC_A, -60, 0).result == VW_DROP_TAG);
+    assert(vw_mesh_from_air(&m, VEC_BEACON, 12, MAC_A, -60, 0).result == VW_DROP_TAG);
+    n = beacon(bad, BOX_A, 9, 0, ids); // an interval under 1 s
+    assert(vw_mesh_from_air(&m, bad, n, MAC_A, -60, 0).result == VW_DROP_TAG);
+    assert(vw_mesh_neighbours(&m, 0) == 0);
+
+    // the beacon lists the 16 strongest and states its interval
+    fresh(SELF);
+    for (uint8_t i = 0; i < 20; i++) {
+        uint8_t mac[6] = {2, 0, 0, 0, 1, i};
+        hear_beacon(mac, 0x1000u + i, (int8_t)(-59 + i), 0, NULL, 0); // heard weakest first
+    }
+    uint8_t out[VW_ESPNOW_MAX];
+    n = vw_mesh_beacon(&m, out, sizeof out, 0);
+    assert(n == 99 && out[16] == 20 && out[17] == 20 && out[18] == 16);
+    assert((int8_t)out[19 + 4] == -40 && (int8_t)out[19 + 5 * 15 + 4] == -55);
+    assert(vw_mesh_beacon_interval_ms(&m, 0) == 2000);
+    fresh(0x00A1B2C3);
+    hear_beacon(MAC_A, 0x0D0E0F, -70, 0, NULL, 0);
+    assert(vw_mesh_beacon(&m, out, sizeof out, 0) == sizeof VEC_BEACON && memcmp(out, VEC_BEACON, sizeof VEC_BEACON) == 0);
+    assert(vw_mesh_beacon(&m, out, 23, 0) == 0); // no room
+    vw_box_config_t none;
+    memset(&none, 0, sizeof none);
+    vw_mesh_init(&m, SELF, &none);
+    assert(vw_mesh_beacon(&m, out, sizeof out, 0) == 0); // no tag yet
+    assert(vw_scaled_interval_ms(0) == 1000 && vw_scaled_interval_ms(25) == 2500 && vw_scaled_interval_ms(500) == 10000);
+
+    // a new group tag clears neighbours and talkers
+    fresh(SELF);
+    hear_beacon(MAC_A, BOX_A, -60, 0, NULL, 0);
+    vw_mesh_from_phone(&m, packet(2, 7, 1, 16), sizeof pkt, 0);
+    vw_box_config_t same = tag_config(VEC_GROUP_TAG[0]);
+    vw_mesh_configure(&m, &same);
+    assert(vw_mesh_neighbours(&m, 0) == 1 && talkers(0) == 1);
+    vw_box_config_t other = tag_config(VEC_GROUP_TAG[0] ^ 0xFF);
+    vw_mesh_configure(&m, &other);
+    assert(vw_mesh_neighbours(&m, 0) == 0 && talkers(0) == 0);
+
+    // a radio config is the mask then the four fields; out-of-range radio values are refused
+    vw_box_config_t c;
+    assert(vw_decode_box_config(VEC_BOX_CONFIG_RADIO, sizeof VEC_BOX_CONFIG_RADIO, &c) && !c.has_tag &&
+           c.has_radio && c.radio == VW_RADIO_LR250 && c.has_tx_power && c.tx_power == 60 && c.has_cap && c.cap == 3 &&
+           c.has_ttl && c.ttl == 2);
+    const uint8_t bad_values[][2] = {{0x08, 3}, {0x10, 7}, {0x10, 81}, {0x20, 0}, {0x20, 9}, {0x40, 0}, {0x40, 17}};
+    for (size_t i = 0; i < sizeof bad_values / sizeof bad_values[0]; i++) {
+        const uint8_t b[] = {1, 0x10, bad_values[i][0], bad_values[i][1]};
+        assert(!vw_decode_box_config(b, sizeof b, &c));
+    }
+    assert(vw_decode_box_config(VEC_BOX_CONFIG_FULL, sizeof VEC_BOX_CONFIG_FULL, &c) && !c.has_radio && !c.has_ttl);
+
+    // a firmware-2 status carries the mesh and its neighbours
+    fresh(0x00A1B2C3);
+    hear_beacon(MAC_A, 0x0D0E0F, -61, 0, NULL, 0);
+    hear_beacon(MAC_B, 0x0A0B0C, -75, 0, NULL, 0);
+    vw_box_status_t s = {.box_id = 0x00A1B2C3, .fw_version = 2, .uptime_s = 3600, .phones = 2, .rx_from_phones = 100,
+                         .tx_to_phones = 90, .drop_dup = 3, .drop_tag = 1, .rx_from_boxes = 500, .tx_to_boxes = 120,
+                         .relayed = 20, .drop_cap = 2, .drop_air = 1, .radio = VW_RADIO_LR500, .tx_power = 80,
+                         .cap = 4, .ttl = 16, .stack_free_min = 1200, .heap_free_min = 90000};
+    uint8_t status[VW_BOX_STATUS_MAX];
+    assert(vw_encode_box_status(&s, &m, 0, status, sizeof status) == sizeof VEC_BOX_STATUS_MESH &&
+           memcmp(status, VEC_BOX_STATUS_MESH, sizeof VEC_BOX_STATUS_MESH) == 0);
+    assert(vw_encode_box_status(&s, &m, 0, status, 71) == 0);
+}
+
 int main(void) {
     // unwrap + header
     const uint8_t *tag, *pkt;
@@ -45,11 +266,13 @@ int main(void) {
     assert(!vw_decode_box_config(control_char, sizeof control_char, &c));
     const uint8_t cut_tag[] = {1, 0x10, 0x01, 0x0e, 0x8d};
     assert(!vw_decode_box_config(cut_tag, sizeof cut_tag, &c));
-    vw_box_status_t s = {0x00A1B2C3, 1, 3600, false, 2, 100, 90, 3, 1};
+    vw_box_status_t s = {.box_id = 0x00A1B2C3, .fw_version = 1, .uptime_s = 3600, .phones = 2, .rx_from_phones = 100,
+                         .tx_to_phones = 90, .drop_dup = 3, .drop_tag = 1};
     uint8_t out[30];
-    assert(vw_encode_box_status(&s, out, 30) == 30 && memcmp(out, VEC_BOX_STATUS, 30) == 0);
-    assert(vw_encode_box_status(&s, out, 29) == 0);
+    assert(vw_encode_box_status(&s, NULL, 0, out, 30) == 30 && memcmp(out, VEC_BOX_STATUS, 30) == 0);
+    assert(vw_encode_box_status(&s, NULL, 0, out, 29) == 0);
 
+    mesh_tests();
     puts("vroo_wire: all tests passed");
     return 0;
 }

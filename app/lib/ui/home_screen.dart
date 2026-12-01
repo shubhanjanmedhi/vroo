@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:vroo_audio/vroo_audio.dart';
 import 'package:vroo_net/vroo_net.dart';
 import 'package:vroo_protocol/vroo_protocol.dart';
@@ -29,6 +32,7 @@ class _HomeScreenState extends State<HomeScreen> {
   SavedBox? _box;
   Invite? _group;
   BoxMode _mode = BoxMode.boxAndData;
+  bool _diagnostics = false;
 
   @override
   void initState() {
@@ -37,6 +41,7 @@ class _HomeScreenState extends State<HomeScreen> {
     store.name().then((n) => _name.text = n);
     store.relayServer().then((r) => setState(() => _relay.text = r));
     store.boxMode().then((m) => setState(() => _mode = m));
+    store.diagnostics().then((on) => setState(() => _diagnostics = on));
     _reload();
   }
 
@@ -170,6 +175,18 @@ class _HomeScreenState extends State<HomeScreen> {
           onChanged: (text) {
             setState(() {}); // shows or clears the hint
             RiderStore().saveRelayServer(text);
+          },
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Diagnostics'),
+          subtitle: const Text('Field tests: extra controls, and sharing your location with your group'),
+          value: _diagnostics,
+          onChanged: (on) {
+            setState(() => _diagnostics = on);
+            RiderStore().saveDiagnostics(on);
+            // Android asks here; an iPhone asks when the ride starts, from the audio plugin.
+            if (on && Platform.isAndroid) Permission.locationWhenInUse.request();
           },
         ),
         const SizedBox(height: 24),

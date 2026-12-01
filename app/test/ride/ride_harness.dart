@@ -38,7 +38,11 @@ class RidePhone {
   /// A phone with the test box set up unless [withBox] is false, the [relay] if given, [mode], and its wall clock
   /// [clockSkew] off.
   RidePhone(this.net, GroupKeys keys, this.name, this.id,
-      {bool withBox = true, RelayAddress? relay, BoxMode mode = BoxMode.boxAndData, Duration clockSkew = Duration.zero})
+      {bool withBox = true,
+      RelayAddress? relay,
+      BoxMode mode = BoxMode.boxAndData,
+      Duration clockSkew = Duration.zero,
+      bool diagnostics = false})
       : clock = _SkewedClock(clockSkew) {
     engine = RideEngine(
       net: net,
@@ -53,6 +57,7 @@ class RidePhone {
       platform: 1,
       clock: clock,
       log: RideLog(_log, clock),
+      diagnostics: diagnostics,
       newEncoder: FakeEncoder.new,
       newDecoder: () {
         final d = FakeDecoder();
@@ -94,13 +99,18 @@ class RidePhone {
 }
 
 class RideRig {
-  RideRig({bool duplicate = false}) : box = FakeBox(duplicate: duplicate), keys = Harness().keys;
+  RideRig({bool duplicate = false, this.diagnostics = false})
+      : box = FakeBox(duplicate: duplicate),
+        keys = Harness().keys;
 
   final FakeBox box;
   final relay = FakeRelay();
   final GroupKeys keys;
-  late final a = RidePhone(box.join(), keys, 'A', 0xA);
-  late final b = RidePhone(box.join(), keys, 'B', 0xB);
+
+  /// Both phones' field-test extras.
+  final bool diagnostics;
+  late final a = RidePhone(box.join(), keys, 'A', 0xA, diagnostics: diagnostics);
+  late final b = RidePhone(box.join(), keys, 'B', 0xB, diagnostics: diagnostics);
 
   /// A phone with no box, on the relay.
   RidePhone relayPhone(String name, int id) =>

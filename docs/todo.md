@@ -28,13 +28,15 @@ M1 is split into four step-by-step plans, each ending in something testable:
 - **Plan A, setup and box link:** [docs/superpowers/plans/2026-10-27-plan-a-setup-and-box-link.md](superpowers/plans/2026-10-27-plan-a-setup-and-box-link.md). Also covers M0.
 - **Plan B, voice:** [docs/superpowers/plans/2026-10-28-plan-b-voice.md](superpowers/plans/2026-10-28-plan-b-voice.md): `vroo_audio`, Opus, voice pipeline, talk slots, spoken alerts, Android foreground service. Built (2026-10-28); voice works on both desk phones. Still to do: the rest of the audio checks (calls, locked, intercom off and on), the two-phone bench, and the final review.
 - **Plan E, mobile data (next, D33):** [docs/superpowers/plans/2026-11-18-plan-e-mobile-data.md](superpowers/plans/2026-11-18-plan-e-mobile-data.md): the relay server, voice over mobile data, the path policy and the two box modes, riding without a box, the internet bridge, and replay protection. Pulled forward from M2. Tasks 1–6 built (2026-11-18), with the final review's fixes (2026-11-19). Next: the desk bench (Task 7) and a relay on the internet (Task 8).
-- **Plan C, box mesh (after Plan E):** [docs/superpowers/plans/2026-10-31-plan-c-box-mesh.md](superpowers/plans/2026-10-31-plan-c-box-mesh.md): ESP-NOW between boxes, simulator, flashing page, diagnostics (GPS distance, pretend talkers), bench, FT1–FT5. Its replay protection moves to Plan E.
+- **Plan C, box mesh (after Plan E):** [docs/superpowers/plans/2026-10-31-plan-c-box-mesh.md](superpowers/plans/2026-10-31-plan-c-box-mesh.md): ESP-NOW between boxes, simulator, flashing page, diagnostics (GPS distance, pretend talkers), bench, FT1–FT5. Its replay protection moves to Plan E. Built (2026-12-01), with the final review's fixes, except the steps that need devices: the one-box desk check and the flashing page on the desk box, then the two-box bench and FT1–FT5, which need two or three more boards.
 - **Plan D, Bluetooth fallback:** FT10.
 
 FT11 (modes and switching) needs the internet voice path, so it moves to M2 with the relay server.
 
 - [ ] `vroo_protocol`: envelope, packets, encryption, dedupe, relay, bridge and cap rules, with unit tests and test vectors
-- [ ] Mesh simulator: 10 to 200 boxes. Check the relay rule, talker cap and timer scaling (U11)
+- [x] Mesh simulator: 5 to 200 boxes. Check the relay rule, talker cap and timer scaling (U11). First results 2026-12-01 (test-plan §5): five boxes work with three talkers at once; big groups don't yet
+- [ ] **The relay rule doesn't scale (simulation, 2026-12-01).** Down a line, nearly every box relays every packet; in a bunch, a neighbour missed for a few beacons, or a beacon list cut at 16, makes everyone relay. Try sender-chosen relays in the simulator first: each box names in its beacon the fewest neighbours that reach all the boxes two hops away, and only those relay; and no relaying for senders whose beacons aren't heard. Then architecture §4.8 and `vw_mesh`. Before the 10-box bench
+- [ ] FT2: set the default radio speed and N. In the simulation, four talkers at once fit only at 1 Mbps, and three at 500 kbps, both by a hair (test-plan §5)
 - [ ] Box firmware v0: hotspot, UDP bridge, ESP-NOW broadcast, groupTag filter, dedupe, relay rule, talker cap, beacon, status, config, lights. Host tests use the shared test vectors
 - [ ] Flashing page for the box (ESP Web Tools)
 - [x] `vroo_net`: join the box Wi-Fi, a socket bound to the box, a socket on mobile data, link events (Plan A, 2026-10-27)
@@ -70,6 +72,8 @@ FT11 (modes and switching) needs the internet voice path, so it moves to M2 with
 - [ ] Onboarding: name, permissions with reasons, Android battery setting, "Add my box", mode choice
 - [ ] Full ride screen and settings: mode, mic sensitivity, diagnostics switch
 - [ ] All spoken messages and tones from spec 7.5, including the rule that silences them for big groups
+- [ ] Bundle box-to-phone packets every 20 ms: in a 10-box bunch that works, box-to-phone Wi-Fi takes 36–51% of the airtime (simulation, 2026-12-01)
+- [ ] Scale echoes with group size: at 100 boxes they're about as many frames as the voice (simulation, 2026-12-01)
 - [ ] Relay server in Dart with the talker cap, deployed to a small UDP host
 - [ ] Internet bridge and local bridge (Bluetooth to box). The heartbeat's "has box" flag must then follow the real box state; today it's always set (Plan A review)
 - [ ] End-to-end encryption checked on all paths. Confirm boxes can't read voice

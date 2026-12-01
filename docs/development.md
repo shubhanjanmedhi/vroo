@@ -60,6 +60,9 @@ None of the radio or intercom parts can be tested in simulators. You need real d
 | Relay server on this Mac | `cd server && dart compile exe bin/vroo_relay.dart -o build/vroo_relay`, then start `build/vroo_relay --port 47100` from Terminal.app (the editor's Local Network permission may be denied, and the relay has to answer phones on the home network) |
 | Relay server for Linux | `cd server && dart compile exe --target-os linux --target-arch x64 bin/vroo_relay.dart -o build/vroo_relay-linux-x64`; installing it is in `server/README.md` |
 | Box bench probe from a Mac | Join the box Wi-Fi, then `cd packages/vroo_protocol && dart run tool/box_probe.dart bridge --tag <hex>`. macOS must allow the app you run it from (Terminal, or your editor) in System Settings → Privacy & Security → Local Network; otherwise every send fails with "No route to host" |
+| Mesh simulator run | `cd sim && dart run bin/vroo_sim.dart --boxes 100 --layout convoy --radio lr500 --talkers 4` for one layout, or `dart run bin/vroo_sim.dart sweep` for the whole table (about 25 s) |
+| Flashing page | `bash firmware/flasher/build.sh` (it builds the firmware and puts the bootloader, partition table and app next to the page, checking their offsets against what ESP-IDF flashes), then `python3 -m http.server 8000 --directory firmware/flasher` and open http://localhost:8000 in Chrome or Edge |
+| Box desk check | With the box plugged into the Mac: `cd firmware && idf.py -p /dev/cu.usbserial-0001 -b 115200 flash monitor` (115200 is what works through a USB hub). The log shows `mesh on ch=<channel> radio=lr500`, then `beacon nb=<n>` every 10 s. Then run the box bench probe above: its last line prints the status, with the firmware version, radio speed, talker cap, ttl, neighbours, mesh counters and the least free stack and heap. Flashing over USB keeps the box's settings |
 
 ## Tests
 
@@ -73,6 +76,7 @@ None of the radio or intercom parts can be tested in simulators. You need real d
 | Audio plugin, Android side | `cd packages/vroo_audio/example && flutter build apk --config-only`, then in `android/`: `JAVA_HOME=/opt/homebrew/opt/openjdk@17 ./gradlew :vroo_audio:testDebugUnitTest` |
 | App | `cd app && flutter test` |
 | Relay server | `cd server && dart test` |
+| Mesh simulator | `cd sim && dart test` |
 | Firmware logic | `cmake -S firmware/host_test -B firmware/host_test/build && cmake --build firmware/host_test/build && firmware/host_test/build/test_vroo_wire` |
 
 Test vectors are produced by independent tools and shared between Dart and C:

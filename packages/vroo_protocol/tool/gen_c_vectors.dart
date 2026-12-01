@@ -24,6 +24,19 @@ void main(List<String> args) {
     'VEC_BOX_STATUS': encodeBoxStatus(const BoxStatus(
         boxId: 0x00A1B2C3, fwVersion: 1, uptimeS: 3600, setupMode: false, phones: 2,
         rxFromPhones: 100, txToPhones: 90, dropDup: 3, dropTag: 1)),
+    'VEC_BOX_CONFIG_RADIO': encodeBoxConfig(const BoxConfig(radio: BoxRadio.lr250, txPowerQdbm: 60, talkerCap: 3, ttl: 2)),
+    'VEC_BOX_STATUS_MESH': encodeBoxStatus(const BoxStatus(
+        boxId: 0x00A1B2C3, fwVersion: 2, uptimeS: 3600, setupMode: false, phones: 2,
+        rxFromPhones: 100, txToPhones: 90, dropDup: 3, dropTag: 1,
+        mesh: BoxMesh(
+            rxFromBoxes: 500, txToBoxes: 120, relayed: 20, dropCap: 2, dropAir: 1, radio: BoxRadio.lr500,
+            txPowerQdbm: 80, talkerCap: 4, ttl: 16, stackFreeMin: 1200, heapFreeMin: 90000, neighbourCount: 2,
+            neighbours: [BoxNeighbour(0x0D0E0F, -61), BoxNeighbour(0x0A0B0C, -75)]))),
+    // What a real box with one neighbour sends, so the C mesh can be checked byte for byte.
+    'VEC_BEACON': encodeBoxBeacon(tag, const BoxBeacon(
+        boxId: 0xA1B2C3, fwVersion: 2, intervalMs: 1000, neighbourCount: 1, listed: [BoxNeighbour(0x0D0E0F, -70)])),
+    'VEC_BEACON_EMPTY': encodeBoxBeacon(tag, const BoxBeacon(
+        boxId: 0xA1B2C3, fwVersion: 2, intervalMs: 1000, neighbourCount: 0, listed: [])),
   };
   final out = StringBuffer()
     ..writeln('// SPDX-License-Identifier: GPL-3.0-or-later')

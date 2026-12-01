@@ -9,13 +9,6 @@ static uint32_t get_be32(const uint8_t *p) {
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
 
-static void put_be32(uint8_t *p, uint32_t v) {
-    p[0] = (uint8_t)(v >> 24);
-    p[1] = (uint8_t)(v >> 16);
-    p[2] = (uint8_t)(v >> 8);
-    p[3] = (uint8_t)v;
-}
-
 bool vw_unwrap(const uint8_t *dgram, size_t len, const uint8_t **group_tag, const uint8_t **packet, size_t *packet_len) {
     if (len < VW_GROUP_TAG_SIZE + VW_HEADER_SIZE + VW_AEAD_TAG_SIZE) return false;
     *group_tag = dgram;
@@ -83,24 +76,18 @@ bool vw_decode_box_config(const uint8_t *b, size_t len, vw_box_config_t *out) {
         }
         memcpy(c.password, b + at, n); // c was zeroed, so the password stays NUL-terminated
         c.has_password = true;
+        at += n;
+    }
+    // The radio fields, bits 3-6 in order: radio speed, transmit power, talker cap, ttl.
+    static const uint8_t low[4] = {VW_RADIO_LR250, 8, 1, 1}, high[4] = {VW_RADIO_1M, 80, 8, 16};
+    bool *has[4] = {&c.has_radio, &c.has_tx_power, &c.has_cap, &c.has_ttl};
+    uint8_t *value[4] = {&c.radio, &c.tx_power, &c.cap, &c.ttl};
+    for (int i = 0; i < 4; i++) {
+        if (!(mask & (8 << i))) continue;
+        if (len <= at || b[at] < low[i] || b[at] > high[i]) return false;
+        *value[i] = b[at++];
+        *has[i] = true;
     }
     *out = c;
     return true;
-}
-
-size_t vw_encode_box_status(const vw_box_status_t *s, uint8_t *out, size_t cap) {
-    if (cap < VW_BOX_STATUS_SIZE) return 0;
-    out[0] = VW_BOX_MSG_VERSION;
-    out[1] = VW_BOX_STATUS;
-    put_be32(out + 2, s->box_id);
-    out[6] = (uint8_t)(s->fw_version >> 8);
-    out[7] = (uint8_t)s->fw_version;
-    put_be32(out + 8, s->uptime_s);
-    out[12] = s->setup_mode ? 1 : 0;
-    out[13] = s->phones;
-    put_be32(out + 14, s->rx_from_phones);
-    put_be32(out + 18, s->tx_to_phones);
-    put_be32(out + 22, s->drop_dup);
-    put_be32(out + 26, s->drop_tag);
-    return VW_BOX_STATUS_SIZE;
 }

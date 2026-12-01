@@ -22,6 +22,11 @@ class FakeBox {
   final bool duplicate;
   final _nets = <FakeVrooNet>[];
 
+  /// What [sendStatus] sends: a firmware-1 status unless a test sets another.
+  BoxStatus status = const BoxStatus(
+      boxId: 0x00A1B2C3, fwVersion: 1, uptimeS: 1, setupMode: false, phones: 2,
+      rxFromPhones: 0, txToPhones: 0, dropDup: 0, dropTag: 0);
+
   /// A phone's net on this box; with [relay], it reaches that relay over the internet too.
   FakeVrooNet join({FakeRelay? relay}) {
     final net = _BoxNet(this, relay);
@@ -31,11 +36,9 @@ class FakeBox {
   }
 
   void sendStatus() {
-    final status = encodeBoxStatus(const BoxStatus(
-        boxId: 0x00A1B2C3, fwVersion: 1, uptimeS: 1, setupMode: false, phones: 2,
-        rxFromPhones: 0, txToPhones: 0, dropDup: 0, dropTag: 0));
+    final bytes = encodeBoxStatus(status);
     for (final net in _nets) {
-      net.emit(BoxDatagram(boxControlPort, status));
+      net.emit(BoxDatagram(boxControlPort, bytes));
     }
   }
 
@@ -137,6 +140,15 @@ class Phone {
     link.states.listen((s) => lastState = s);
   }
 }
+
+/// A firmware-2 status from the test box, which hears two other boxes, at -61 and -75 dBm.
+const meshStatus = BoxStatus(
+    boxId: 0x00A1B2C3, fwVersion: 2, uptimeS: 1, setupMode: false, phones: 2, rxFromPhones: 0, txToPhones: 0,
+    dropDup: 0, dropTag: 0,
+    mesh: BoxMesh(
+        rxFromBoxes: 500, txToBoxes: 120, relayed: 20, dropCap: 2, dropAir: 1, radio: BoxRadio.lr500,
+        txPowerQdbm: 80, talkerCap: 4, ttl: 16, stackFreeMin: 1200, heapFreeMin: 90000, neighbourCount: 2,
+        neighbours: [BoxNeighbour(0x0D0E0F, -61), BoxNeighbour(0x0A0B0C, -75)]));
 
 class Harness {
   Harness() : keys = _keys!;

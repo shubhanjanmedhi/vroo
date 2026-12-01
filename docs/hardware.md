@@ -6,6 +6,16 @@ Status: draft · 2026-10-24 · One box per bike. It's a Wi-Fi hotspot for the ri
 
 A small ESP32 board with an external antenna, in a waterproof case, powered from the bike's USB socket. It has no buttons except one recessed button for reset to setup. A status light shows its state. It can't hear the group: it only passes encrypted packets along.
 
+What the light means:
+
+| The light | The box |
+|---|---|
+| Blinks once a second | Is waiting to be set up from the app |
+| One short flash every 2 seconds | Is running, but no phone and no other box is in touch |
+| Two short flashes every 2 seconds | Hears other boxes, but no phone is in touch |
+| On | Has a phone, and hears no other box |
+| On, with a short blink off every 2 seconds | Has a phone, and hears other boxes |
+
 ## 2. Parts per box (v1, hand-built)
 
 Prices are rough, as of 2026. The exact board gets chosen in M1 after bench and range tests.
@@ -36,10 +46,16 @@ Expect about $15–30 per box. For the group: 3 boxes for M1, and 6 for M2 (5 pl
 
 ## 5. Loading the software (once)
 
-1. Plug the box into a computer with a USB-C cable.
-2. Open the flashing web page in Chrome or Edge. It's ESP Web Tools, hosted with the firmware.
-3. Click Install. When it's done, the box opens its setup Wi-Fi.
+1. Plug the box into a computer with a USB-C cable that carries data.
+2. Open the flashing web page in Chrome or Edge. It uses ESP Web Tools.
+3. Click Install and pick the box's port. Tick **Erase** for a new box; leave it unticked to update a box and keep its settings. When it's done, the box opens its setup Wi-Fi.
 4. In the app, tap **Add my box** (spec 6.2).
+
+For now the page runs on your own computer; a hosted page comes with published firmware builds (todo M3). On a Mac with the toolchain from [development.md](development.md):
+
+- Build the image: `bash firmware/flasher/build.sh`
+- Serve the page: `python3 -m http.server 8000 --directory firmware/flasher`
+- Open http://localhost:8000 in Chrome or Edge
 
 Updates from the app come in v2. Until then, re-flash the same way.
 

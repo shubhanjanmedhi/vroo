@@ -12,5 +12,5 @@ abstract final class PacketType {
 }
 
 abstract final class BoxMsgType {
-  static const config = 0x10, status = 0x11;
+  static const config = 0x10, status = 0x11, beacon = 0x12;
 }

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:clock/clock.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vroo/diag/geo.dart';
 import 'package:vroo/net/group_link.dart';
 import 'package:vroo/net/peer.dart';
 import 'package:vroo/net/relay_address.dart';
@@ -75,6 +76,139 @@ void main() {
         fa.flushMicrotasks();
         expect(heard.map((v) => v.frame.frameNo), [0, 1, 2, 3, 4]);
         expect(relaySends(a), greaterThan(5)); // the relay carried them too
+      }));
+
+  /// A heartbeat from rider 7 with diagnostics on, at ([lat], [lon]).
+  Uint8List beat7At(FakeAsync fa, int seq, double lat, double lon) => from7(fa, PacketType.beat, seq, encodeBeat(Beat(
+      platform: 0, flags: BeatFlags.diagnostics, battery: 255, sentAtMs: wallMs(), btNeighbors: const [], name: 'Seven',
+      lat: lat, lon: lon, accuracyM: 8)));
+
+  test('with diagnostics on, heartbeats carry the fix', () => fakeAsync((fa) {
+        final a = harness.phone('A', id: 0xA);
+        a.link
+          ..diagnostics = true
+          ..fix = const Fix(12.9716, 77.5946, 5)
+          ..start();
+        fa.elapse(const Duration(seconds: 1));
+        final beat = beatsSent(a, fa).last;
+        expect(beat.flags & BeatFlags.diagnostics, isNonZero);
+        expect([beat.lat, beat.lon, beat.accuracyM], [closeTo(12.9716, 1e-5), closeTo(77.5946, 1e-5), 5]);
+      }));
+
+  test('with diagnostics off, heartbeats carry no location', () => fakeAsync((fa) {
+        final a = harness.phone('A', id: 0xA);
+        a.link
+          ..fix = const Fix(12.9716, 77.5946, 5)
+          ..start();
+        fa.elapse(const Duration(seconds: 1));
+        final beat = beatsSent(a, fa).last;
+        expect([beat.flags & BeatFlags.diagnostics, beat.lat, beat.lon], [0, null, null]);
+      }));
+
+  test("a rider's location from their heartbeat is kept", () => fakeAsync((fa) {
+        final a = harness.phone('A', id: 0xA)..link.start();
+        fa.elapse(const Duration(seconds: 1));
+        a.net.emit(BoxDatagram(boxDataPort, beat7At(fa, 0, 12.9725, 77.5946)));
+        fa.flushMicrotasks();
+        final p = a.lastState.peers[7]!;
+        expect([p.lat, p.lon, p.accuracyM], [closeTo(12.9725, 1e-5), closeTo(77.5946, 1e-5), 8]);
+      }));
+
+  test('a lost rider is logged with the distance', () => fakeAsync((fa) {
+        final a = harness.phone('A', id: 0xA);
+        a.link
+          ..diagnostics = true
+          ..fix = const Fix(12.9716, 77.5946, 5)
+          ..start();
+        fa.elapse(const Duration(seconds: 1));
+        a.net.emit(BoxDatagram(boxDataPort, beat7At(fa, 0, 12.9725, 77.5946))); // 100 m north
+        fa.elapse(const Duration(seconds: 6)); // then silent
+        expect(a.logText, contains(',peer_lost,peer=Seven dist=100\n'));
+        expect(RegExp('peer_lost').allMatches(a.logText), hasLength(1)); // once per silence
+        a.net.emit(BoxDatagram(boxDataPort, beat7At(fa, 1, 12.9725, 77.5946)));
+        fa.flushMicrotasks();
+        expect(a.logText, contains(',peer_back,peer=Seven dist=100\n'));
+      }));
+
+  /// The FILL packets [p] has sent to the box so far, opened.
+  List<Opened> fillSent(Phone p, FakeAsync fa) => [
+        for (final (port, d) in p.net.sentToBox)
+          if (port == boxDataPort)
+            if (harness.openNow(unwrapEnvelope(d)!.packet, fa) case final o? when o.header.type == PacketType.fill) o,
+      ];
+
+  /// A FILL from pretend rider 0x77 carrying [frameNo], as another phone's pretend talker sends it.
+  Uint8List fill77(FakeAsync fa, int seq, int frameNo) => (() {
+        late Uint8List envelope;
+        harness
+            .envelopeFrom(0x77, type: PacketType.fill, seq: seq, payload: Uint8List(44)..buffer.asByteData().setUint32(0, frameNo))
+            .then((e) => envelope = e);
+        fa.flushMicrotasks();
+        return envelope;
+      })();
+
+  test('two pretend talkers send two FILL streams of 50 a second, each its own rider', () => fakeAsync((fa) {
+        final a = harness.phone('A', id: 0xA)..link.start();
+        a.link.pretendTalkers = 2;
+        fa.elapse(const Duration(seconds: 1));
+        final fills = fillSent(a, fa);
+        expect(fills, hasLength(100));
+        final riders = fills.map((o) => o.header.src).toSet();
+        expect(riders, hasLength(2));
+        expect(riders, isNot(contains(0xA)));
+        expect(fills.every((o) => o.payload.length == 44 && o.header.ttl == 16), isTrue);
+      }));
+
+  test('setting pretend talkers to 0 stops them', () => fakeAsync((fa) {
+        final a = harness.phone('A', id: 0xA)..link.start();
+        a.link.pretendTalkers = 2;
+        fa.elapse(const Duration(milliseconds: 100));
+        a.link.pretendTalkers = 0;
+        final sent = fillSent(a, fa).length;
+        fa.elapse(const Duration(seconds: 1));
+        expect(fillSent(a, fa), hasLength(sent));
+        expect(a.link.pretendTalkers, 0);
+      }));
+
+  test('pretend talkers do nothing once the link has stopped', () => fakeAsync((fa) {
+        final a = harness.phone('A', id: 0xA)..link.start();
+        fa.elapse(const Duration(seconds: 1));
+        a.link.stop();
+        a.link.pretendTalkers = 2;
+        fa.elapse(const Duration(seconds: 1));
+        expect([a.link.pretendTalkers, fillSent(a, fa).length, fa.periodicTimerCount], [0, 0, 0]);
+      }));
+
+  test('fill from others is counted with its losses, and never played', () => fakeAsync((fa) {
+        final a = harness.phone('A', id: 0xA)..link.start();
+        final heard = <HeardVoice>[];
+        a.link.voices.listen(heard.add);
+        fa.elapse(const Duration(seconds: 1));
+        a.net.emit(BoxDatagram(boxDataPort, beat7(fa, 0, wallMs())));
+        for (final (seq, frameNo) in [(0, 0), (1, 1), (2, 3)]) {
+          a.net.emit(BoxDatagram(boxDataPort, fill77(fa, seq, frameNo)));
+        }
+        fa.flushMicrotasks();
+        final s = a.link.fillHeard[0x77]!;
+        expect([s.received, s.lost], [3, 1]);
+        expect(heard, isEmpty);
+        expect(a.lastState.peers.keys, [7]); // a pretend talker isn't a rider
+      }));
+
+  test('fill needs no heartbeat', () => fakeAsync((fa) {
+        final a = harness.phone('A', id: 0xA)..link.start();
+        fa.elapse(const Duration(seconds: 1));
+        a.net.emit(BoxDatagram(boxDataPort, fill77(fa, 0, 0)));
+        fa.flushMicrotasks();
+        expect(a.link.fillHeard[0x77]?.received, 1);
+      }));
+
+  test("each rider's last ttl is kept", () => fakeAsync((fa) {
+        final a = harness.phone('A', id: 0xA)..link.start();
+        fa.elapse(const Duration(seconds: 1));
+        a.net.emit(BoxDatagram(boxDataPort, beat7(fa, 0, wallMs())..[groupTagSize + 2] = 15)); // relayed by one box
+        fa.flushMicrotasks();
+        expect(a.lastState.peers[7]!.lastTtl, 15);
       }));
 
   test("each rider's last path is kept", () => fakeAsync((fa) {

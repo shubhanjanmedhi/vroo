@@ -34,6 +34,8 @@ void main() {
         {'rider_name': 'Asha', 'group_invite': encodeInvite(Invite(Uint8List(32), 'Sunday ride'))});
     await tester.pumpWidget(VrooApp(net: FakeVrooNet(), audio: FakeVrooAudio()));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Start ride')); // below the settings on the test's small screen
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Start ride'));
     await tester.pumpAndSettle();
     expect(find.text('Set up a box, or type a relay server for mobile data, so the group can hear you.'),

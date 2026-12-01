@@ -10,6 +10,6 @@ set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
-add_executable(test_vroo_wire test_vroo_wire.c ../components/vroo_wire/vroo_wire.c)
+add_executable(test_vroo_wire test_vroo_wire.c ../components/vroo_wire/vroo_wire.c ../components/vroo_wire/vw_mesh.c)
 target_include_directories(test_vroo_wire PRIVATE ../components/vroo_wire/include)
 target_compile_options(test_vroo_wire PRIVATE -Wall -Wextra -Wpedantic -Werror)

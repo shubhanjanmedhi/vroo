@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /// Voice in and out through the intercom's call link (architecture §4.5): 20 ms frames of 16 kHz mono audio, the
-/// phone's calls and routes, speech as audio, and keeping the app alive for the ride. Mixing and decisions stay in
-/// Dart.
+/// phone's calls and routes, speech as audio, and keeping the app alive for the ride, with the phone's position for
+/// field tests when asked. Mixing and decisions stay in Dart.
 library;
 
 import 'dart:typed_data';
@@ -51,6 +51,15 @@ final class AudioFailed extends AudioEvent {
   final String message;
 }
 
+/// The phone's position, about once a second, during a ride started with location (diagnostics only, spec PS3).
+final class LocationFix extends AudioEvent {
+  LocationFix(this.lat, this.lon, this.accuracyM);
+
+  /// Degrees, and the fix's accuracy in metres.
+  final double lat, lon;
+  final int accuracyM;
+}
+
 abstract interface class VrooAudio {
   /// The rider's voice, [audioFrameSamples] samples at a time.
   Stream<Int16List> get micFrames;
@@ -58,8 +67,10 @@ abstract interface class VrooAudio {
   Stream<AudioEvent> get events;
 
   /// Opens the call-style session on the intercom, starts mic and playback, and keeps the app alive until [stop]:
-  /// background audio on iOS, a foreground service showing [notificationText] on Android.
-  Future<StartResult> start({required String notificationText});
+  /// background audio on iOS, a foreground service showing [notificationText] on Android. With [location], it also
+  /// sends [LocationFix] events, from the phone's own location service: on iOS it asks for the permission itself,
+  /// and on Android it needs the location permission granted already, or it carries on without.
+  Future<StartResult> start({required String notificationText, bool location = false});
 
   Future<void> stop();
 

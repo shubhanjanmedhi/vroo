@@ -114,3 +114,107 @@ Release builds of the app on both phones, after the review fixes. Bluetooth earp
   - An unhandled network error every 5 s on the Android with no SIM: a failed internet check is now just "no internet".
 - **Found:** the Android had Vroo restricted in the background (its battery setting), which can stop the ride when the phone locks. Set Vroo's battery use to unrestricted before the lock tests. M2's onboarding must walk riders to this setting (spec 6.1).
 - **Not run yet:** both phones locked for 10 minutes, the Android swipe-away, the iPhone restart, the call, Siri, and a navigation prompt.
+
+### 2026-12-01 Simulation (Plan C)
+
+`cd sim && dart run bin/vroo_sim.dart sweep`, seed 1: every layout runs for 20 s after a 3 s warm-up, with the talkers talking without pause (the worst case). The model and its limits are in architecture §4.10.
+
+- **Delivery** counts a voice frame when a listener's phone gets it within 300 ms. **Worst** is the worst listener's. **8+ hops** is delivery to riders 8 to 16 hops from the talker.
+- **Busiest channel** is the airtime offered at the busiest box, contention included: over 100% means more than one channel can carry.
+- **Delay** is phone to phone, by the hops a frame took (the number in brackets).
+
+| Boxes | Layout | Radio | Talkers | Delivery | Worst | 8+ hops | Relays per frame | Busiest channel | Delay p50/p95, 1 hop | Delay p50/p95, most hops | Airtime: voice · relay · beat · echo · beacon · phone | Cap drops |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 5 | bunched | lr250 | 1 | 97.5% | 97.0% | – | 0.12 | 38.3% | 5/8 ms (1) | 14/15 ms (2) | 63.9% · 7.6% · 5.4% · 3.7% · 4.5% · 14.8% | 0 |
+| 5 | bunched | lr250 | 4 | 11.9% | 11.5% | – | 0.32 | 120.2% | 620/883 ms (1) | 987/1175 ms (2) | 63.5% · 26.5% · 1.4% · 0.4% · 1.0% · 7.2% | 0 |
+| 5 | bunched | lr500 | 1 | 97.7% | 96.9% | – | 0.00 | 23.3% | 3/4 ms (1) | 3/4 ms (1) | 61.6% · 0.0% · 5.4% · 3.9% · 4.6% · 24.5% | 0 |
+| 5 | bunched | lr500 | 4 | 92.7% | 91.0% | – | 0.00 | 80.3% | 4/6 ms (1) | 4/6 ms (1) | 71.6% · 0.0% · 1.6% · 1.1% · 1.4% · 24.4% | 0 |
+| 5 | bunched | fast1m | 1 | 98.0% | 97.6% | – | 0.13 | 16.4% | 2/2 ms (1) | 3/4 ms (2) | 47.7% · 6.3% · 4.2% · 3.1% · 3.7% · 35.1% | 0 |
+| 5 | bunched | fast1m | 4 | 94.3% | 92.8% | – | 0.00 | 52.9% | 2/4 ms (1) | 2/4 ms (1) | 59.0% · 0.0% · 1.3% · 1.0% · 1.1% · 37.6% | 0 |
+| 5 | convoy | lr250 | 1 | 85.8% | 81.8% | – | 2.17 | 90.1% | 5/8 ms (1) | 15/20 ms (3) | 27.1% · 62.1% · 2.3% · 1.2% · 1.8% · 5.5% | 0 |
+| 5 | convoy | lr250 | 4 | 22.6% | 8.5% | – | 0.44 | 152.9% | 239/668 ms (1) | 134/134 ms (4) | 62.3% · 28.4% · 1.3% · 0.4% · 1.0% · 6.6% | 0 |
+| 5 | convoy | lr500 | 1 | 94.2% | 90.2% | – | 2.36 | 58.9% | 3/3 ms (1) | 9/12 ms (3) | 24.4% · 61.3% · 2.1% · 1.3% · 1.8% · 9.1% | 0 |
+| 5 | convoy | lr500 | 4 | 62.3% | 50.2% | – | 0.71 | 117.2% | 5/16 ms (1) | 18/38 ms (3) | 49.1% · 36.1% · 1.1% · 0.5% · 0.9% · 12.3% | 0 |
+| 5 | convoy | fast1m | 1 | 96.2% | 92.2% | – | 2.40 | 34.8% | 2/2 ms (1) | 5/6 ms (3) | 22.4% · 57.2% · 2.0% · 1.2% · 1.7% · 15.6% | 0 |
+| 5 | convoy | fast1m | 4 | 62.2% | 45.6% | – | 0.69 | 69.9% | 2/3 ms (1) | 13/13 ms (3) | 44.7% · 32.2% · 1.0% · 0.5% · 0.8% · 20.7% | 0 |
+| 10 | bunched | lr250 | 1 | 28.6% | 28.2% | – | 2.31 | 112.6% | 205/908 ms (1) | 783/994 ms (2) | 18.0% · 63.7% · 3.6% · 3.9% · 3.5% · 7.4% | 0 |
+| 10 | bunched | lr250 | 4 | 3.3% | 2.2% | – | 0.64 | 134.3% | 1151/1780 ms (1) | 1724/2287 ms (2) | 40.1% · 48.6% · 2.2% · 1.0% · 2.0% · 6.2% | 0 |
+| 10 | bunched | lr500 | 1 | 95.8% | 95.3% | – | 0.00 | 36.7% | 3/5 ms (1) | 3/5 ms (1) | 39.2% · 0.0% · 6.8% · 10.9% · 7.0% · 36.1% | 0 |
+| 10 | bunched | lr500 | 4 | 16.2% | 14.4% | – | 1.18 | 138.6% | 296/937 ms (1) | 765/1247 ms (2) | 32.8% · 51.3% · 1.6% · 1.1% · 1.5% · 11.7% | 0 |
+| 10 | bunched | fast1m | 1 | 96.4% | 95.2% | – | 0.00 | 26.3% | 2/2 ms (1) | 2/2 ms (1) | 29.6% · 0.0% · 5.2% · 8.5% · 5.3% · 51.3% | 0 |
+| 10 | bunched | fast1m | 4 | 83.2% | 79.4% | – | 0.26 | 82.0% | 2/7 ms (1) | 6/11 ms (2) | 38.0% · 11.0% · 1.7% · 2.3% · 1.7% · 45.3% | 0 |
+| 10 | convoy | lr250 | 1 | 53.3% | 46.1% | – | 4.02 | 98.2% | 5/9 ms (1) | 38/43 ms (7) | 15.2% · 73.2% · 2.6% · 2.2% · 2.1% · 4.8% | 0 |
+| 10 | convoy | lr250 | 4 | 16.5% | 12.1% | – | 0.95 | 147.6% | 154/514 ms (1) | 212/212 ms (7) | 44.0% · 45.7% · 1.9% · 0.9% · 1.5% · 6.0% | 0 |
+| 10 | convoy | lr500 | 1 | 83.6% | 77.3% | – | 6.34 | 78.2% | 3/3 ms (1) | 21/21 ms (7) | 10.4% · 76.8% · 1.8% · 1.7% · 1.5% · 7.8% | 0 |
+| 10 | convoy | lr500 | 4 | 38.6% | 27.5% | – | 1.95 | 127.7% | 8/27 ms (1) | 32/48 ms (6) | 28.6% · 59.0% · 1.2% · 0.6% · 1.0% · 9.5% | 0 |
+| 10 | convoy | fast1m | 1 | 89.2% | 86.6% | – | 6.88 | 50.6% | 2/2 ms (1) | 11/15 ms (6) | 8.7% · 72.8% · 1.5% · 2.1% · 1.3% · 13.4% | 0 |
+| 10 | convoy | fast1m | 4 | 58.5% | 44.3% | – | 3.32 | 110.2% | 3/8 ms (1) | 14/25 ms (7) | 18.4% · 63.9% · 0.8% · 0.6% · 0.7% · 15.7% | 0 |
+| 50 | bunched | lr250 | 1 | 0.1% | 0.0% | – | 2.21 | 195.9% | 2073/3112 ms (1) | 2113/2925 ms (2) | 3.3% · 73.9% · 2.1% · 9.3% · 7.1% · 4.3% | 0 |
+| 50 | bunched | lr250 | 4 | 0.0% | 0.0% | – | 0.92 | 201.7% | 2840/3638 ms (1) | 2881/3592 ms (2) | 10.0% · 69.6% · 1.9% · 5.8% · 8.7% · 4.0% | 0 |
+| 50 | bunched | lr500 | 1 | 0.1% | 0.0% | – | 5.24 | 209.4% | 1238/1510 ms (1) | 1260/1605 ms (2) | 3.3% · 77.3% · 1.2% · 7.5% · 3.6% · 7.0% | 0 |
+| 50 | bunched | lr500 | 4 | 0.0% | 0.0% | – | 1.90 | 215.4% | 1537/1933 ms (1) | 1614/1925 ms (2) | 10.0% · 73.5% · 1.1% · 4.4% · 4.2% · 6.8% | 0 |
+| 50 | bunched | fast1m | 1 | 18.1% | 17.6% | – | 16.36 | 231.1% | 281/606 ms (1) | 303/616 ms (2) | 3.2% · 79.7% · 0.6% · 3.4% · 1.3% · 11.9% | 0 |
+| 50 | bunched | fast1m | 4 | 0.4% | 0.2% | – | 5.21 | 240.8% | 677/947 ms (1) | 699/988 ms (2) | 8.8% · 75.9% · 0.6% · 1.5% · 1.6% · 11.6% | 0 |
+| 50 | convoy | lr250 | 1 | 22.8% | 0.0% | 22.8% | 10.21 | 91.3% | 5/6 ms (1) | 98/114 ms (16) | 4.8% · 82.9% · 0.8% · 3.7% · 3.4% · 4.5% | 0 |
+| 50 | convoy | lr250 | 4 | 5.2% | 0.0% | 4.4% | 3.13 | 149.2% | 265/647 ms (1) | 216/654 ms (16) | 15.5% · 73.6% · 0.7% · 2.7% · 2.8% · 4.8% | 0 |
+| 50 | convoy | lr500 | 1 | 43.3% | 0.0% | 52.1% | 19.87 | 76.7% | 3/3 ms (1) | 58/68 ms (16) | 3.0% · 84.6% · 0.5% · 2.5% · 2.2% · 7.1% | 0 |
+| 50 | convoy | lr500 | 4 | 14.3% | 0.0% | 12.7% | 5.67 | 130.4% | 10/31 ms (1) | 68/91 ms (16) | 10.2% · 77.8% · 0.4% · 2.0% · 1.9% · 7.7% | 0 |
+| 50 | convoy | fast1m | 1 | 50.0% | 0.0% | 66.7% | 22.94 | 48.5% | 2/2 ms (1) | 32/37 ms (16) | 2.3% · 80.5% · 0.4% · 2.5% · 1.7% · 12.6% | 0 |
+| 50 | convoy | fast1m | 4 | 25.9% | 0.0% | 27.4% | 10.87 | 114.0% | 5/10 ms (1) | 35/45 ms (16) | 6.0% · 78.4% · 0.3% · 1.3% · 1.1% · 12.9% | 0 |
+| 100 | bunched | lr250 | 1 | 0.1% | 0.1% | – | 2.38 | 258.0% | 2758/3502 ms (1) | 2912/3588 ms (2) | 1.9% · 70.8% · 1.6% · 12.0% · 9.4% · 4.3% | 0 |
+| 100 | bunched | lr250 | 4 | 0.0% | 0.0% | – | 1.12 | 265.3% | 3286/4550 ms (1) | 3411/4663 ms (2) | 6.4% · 69.5% · 1.5% · 9.3% · 9.3% · 4.0% | 0 |
+| 100 | bunched | lr500 | 1 | 0.2% | 0.1% | – | 6.93 | 274.9% | 1472/2021 ms (1) | 1520/2095 ms (2) | 2.0% · 75.8% · 0.9% · 10.6% · 3.7% · 7.0% | 0 |
+| 100 | bunched | lr500 | 4 | 0.0% | 0.0% | – | 2.92 | 280.3% | 1859/2480 ms (1) | 1864/2449 ms (2) | 6.5% · 77.8% · 0.9% · 4.9% · 3.3% · 6.7% | 0 |
+| 100 | bunched | fast1m | 1 | 0.9% | 0.8% | – | 19.25 | 313.1% | 592/812 ms (1) | 1059/1059 ms (3) | 2.0% · 77.7% · 0.4% · 6.6% · 1.2% · 12.1% | 0 |
+| 100 | bunched | fast1m | 4 | 0.1% | 0.0% | – | 6.76 | 315.4% | 829/1056 ms (1) | 1046/1046 ms (3) | 6.0% · 77.6% · 0.4% · 3.0% · 1.4% · 11.6% | 0 |
+| 100 | convoy | lr250 | 1 | 13.0% | 0.0% | 28.5% | 11.97 | 96.2% | 5/8 ms (1) | 97/118 ms (16) | 2.9% · 82.4% · 0.5% · 5.6% · 4.1% · 4.6% | 0 |
+| 100 | convoy | lr250 | 4 | 2.7% | 0.0% | 4.8% | 3.46 | 156.7% | 230/717 ms (1) | 229/778 ms (16) | 9.8% · 76.5% · 0.4% · 4.9% · 3.6% · 4.7% | 0 |
+| 100 | convoy | lr500 | 1 | 23.5% | 0.0% | 59.5% | 21.68 | 76.3% | 3/3 ms (1) | 58/68 ms (16) | 2.0% · 83.0% · 0.3% · 4.3% · 3.0% · 7.3% | 0 |
+| 100 | convoy | lr500 | 4 | 7.6% | 0.0% | 14.3% | 6.11 | 131.8% | 9/23 ms (1) | 65/86 ms (16) | 7.1% · 78.4% · 0.3% · 3.8% · 2.7% · 7.7% | 0 |
+| 100 | convoy | fast1m | 1 | 25.9% | 0.0% | 71.5% | 24.09 | 47.9% | 1/2 ms (1) | 31/37 ms (16) | 1.6% · 78.9% · 0.3% · 4.1% · 2.4% · 12.7% | 0 |
+| 100 | convoy | fast1m | 4 | 12.8% | 0.0% | 28.0% | 10.80 | 111.1% | 5/10 ms (1) | 35/45 ms (16) | 4.7% · 77.5% · 0.2% · 2.7% · 1.8% · 13.0% | 0 |
+| 200 | bunched | lr250 | 1 | 0.0% | 0.0% | – | 1.79 | 364.1% | 3665/5016 ms (1) | 3839/4967 ms (2) | 1.1% · 66.2% · 2.2% · 16.9% · 9.2% · 4.4% | 0 |
+| 200 | bunched | lr250 | 4 | 0.0% | 0.0% | – | 0.96 | 364.3% | 3625/5398 ms (1) | 3775/5288 ms (2) | 3.9% · 58.8% · 2.2% · 14.8% · 16.5% · 3.8% | 0 |
+| 200 | bunched | lr500 | 1 | 0.0% | 0.0% | – | 6.36 | 398.6% | 1803/2232 ms (1) | 1861/2388 ms (2) | 1.2% · 73.6% · 1.3% · 13.7% · 2.9% · 7.3% | 0 |
+| 200 | bunched | lr500 | 4 | 0.0% | 0.0% | – | 2.60 | 394.3% | 2208/2682 ms (1) | 2119/2119 ms (3) | 4.0% · 71.8% · 1.2% · 12.4% · 3.6% · 7.0% | 0 |
+| 200 | bunched | fast1m | 1 | 0.0% | 0.0% | – | 22.28 | 451.8% | 782/994 ms (1) | 701/701 ms (3) | 1.2% · 74.3% · 0.6% · 10.2% · 1.4% · 12.3% | 0 |
+| 200 | bunched | fast1m | 4 | 0.1% | 0.1% | – | 8.53 | 450.0% | 939/1220 ms (1) | 901/901 ms (3) | 3.8% · 76.5% · 0.6% · 5.8% · 1.4% · 11.8% | 0 |
+| 200 | convoy | lr250 | 1 | 6.0% | 0.0% | 25.0% | 10.97 | 95.5% | 5/8 ms (1) | 99/113 ms (16) | 1.5% · 81.5% · 0.5% · 7.4% · 4.3% · 4.8% | 0 |
+| 200 | convoy | lr250 | 4 | 1.3% | 0.0% | 4.4% | 3.30 | 153.0% | 216/674 ms (1) | 203/633 ms (16) | 5.7% · 78.2% · 0.5% · 6.6% · 4.1% · 4.8% | 0 |
+| 200 | convoy | lr500 | 1 | 11.3% | 0.0% | 56.4% | 20.80 | 77.5% | 3/3 ms (1) | 57/66 ms (16) | 1.1% · 81.5% · 0.4% · 6.0% · 3.3% · 7.6% | 0 |
+| 200 | convoy | lr500 | 4 | 3.8% | 0.0% | 13.9% | 5.92 | 127.1% | 7/22 ms (1) | 64/80 ms (16) | 4.2% · 78.8% · 0.4% · 5.6% · 3.2% · 7.8% | 0 |
+| 200 | convoy | fast1m | 1 | 13.1% | 0.0% | 72.7% | 24.49 | 47.7% | 2/2 ms (1) | 32/37 ms (16) | 0.9% · 77.7% · 0.3% · 5.3% · 2.7% · 13.1% | 0 |
+| 200 | convoy | fast1m | 4 | 6.9% | 0.0% | 29.9% | 11.63 | 113.7% | 2/7 ms (1) | 34/41 ms (16) | 2.8% · 77.2% · 0.3% · 4.3% · 2.2% · 13.2% | 0 |
+
+The talkers' timing, which the seed sets, moves the results by several points, so the rulings for five bunched boxes use seeds 1 to 5 (delivery for each seed, then the mean and the worst; and the busiest channel's highest):
+
+| Radio | Talkers | Seeds 1–5 | Mean | Worst | Busiest channel |
+|---|---|---|---|---|---|
+| lr250 | 2 | 97.0 · 97.5 · 95.8 · 96.7 · 97.3% | 96.9% | 95.8% | 64.8% |
+| lr250 | 3 | 88.7 · 95.0 · 83.9 · 94.6 · 74.3% | 87.3% | 74.3% | 102.2% |
+| lr250 | 4 | 11.9 · 28.4 · 20.1 · 25.7 · 42.8% | 25.8% | 11.9% | 120.4% |
+| lr500 | 2 | 97.8 · 97.7 · 97.0 · 97.0 · 97.7% | 97.4% | 97.0% | 42.7% |
+| lr500 | 3 | 96.8 · 97.5 · 88.3 · 96.0 · 96.5% | 95.0% | 88.3% | 63.8% |
+| lr500 | 4 | 92.7 · 95.6 · 89.9 · 97.0 · 87.8% | 92.6% | 87.8% | 81.0% |
+| fast1m | 2 | 98.0 · 97.6 · 97.5 · 97.7 · 97.7% | 97.7% | 97.5% | 28.5% |
+| fast1m | 3 | 97.8 · 97.8 · 94.7 · 97.9 · 97.7% | 97.2% | 94.7% | 40.9% |
+| fast1m | 4 | 94.3 · 97.2 · 95.8 · 97.8 · 90.6% | 95.1% | 90.6% | 53.5% |
+
+**Reading it:**
+
+- **Small groups work, within limits.** Five boxes bunched together carry one or two talkers at 97–98% at every speed. Four talkers average 95% at 1 Mbps (worst seed 91%) and 93% at 500 kbps, where they need 81% of the channel, and don't fit at 250 kbps (26%): their voice alone needs the whole channel.
+- **The relay rule doesn't scale yet. This is the main finding.** Relays take 28–85% of the airtime in every convoy. In a bunch they should take next to none, and they do in the runs that work (at most 0.13 relays per frame), but they take 49–80% in the runs that collapse:
+  - **Down a line** where each box hears two places either side, the sender's beacon never lists the receiver's farthest neighbour. So nearly every box relays every packet, and each frame goes out about 5 times on every stretch of road.
+  - **In a bunch,** nobody should relay, but only while every box's neighbour list is complete. A box drops a neighbour whose beacons it misses for three intervals in a row (a talker's own box misses many while it sends), and a beacon lists at most 16 boxes. Either way, the boxes see a neighbour the sender didn't list, and every box relays that sender's packets. The relays cause collisions, which lose more beacons, and the group collapses. At 500 kbps, 10 boxes with four talkers get 16%, and 50 boxes with one talker get 0.1%. At 250 kbps, even 10 boxes with one talker get 29%.
+- **Box-to-phone Wi-Fi is the next biggest load:** 36–51% of the airtime in the 10-box bunches that don't collapse, because every box passes every packet to its phone on the same channel.
+- **Echoes:** at 100 boxes, each phone echoes every rider's heartbeats: about as many frames as the voice itself.
+- **Long convoys:** a frame goes 16 hops at most (the ttl), and delivery 8–16 hops away is 4–73%.
+- **The model is pessimistic under heavy load.** It redraws a waiting sender's backoff after every busy spell, where 802.11 freezes it, so it overstates collisions when many boxes wait.
+
+**Rulings (Plan C, Task 6):**
+
+1. **Default radio speed:** the test is the slowest speed at which 5 bunched boxes with 4 talkers get at least 95% delivery, with the busiest channel at 70% or less. Over five seeds, only 1 Mbps passes, and only on average: 95.1% (worst seed 90.6%) at 53%. 500 kbps gets 92.6% at 81%, and 250 kbps 25.8%. By the test, the default would become 1 Mbps. **Ruling: the default stays 500 kbps until FT1 and FT2.** The pass is within the spread between seeds, the long-range preamble behind the 500 kbps airtime is an assumption, and reach is what the box is for. Both field tests try every speed. FT2 compares four talkers at 1 Mbps with three at 500 kbps (95.0% on average, worst seed 88.3%), and sets N.
+2. **Phones' Wi-Fi share:** under 30% in every 50-box run, but only because relays take the airtime; it's 36–51% in the 10-box bunches that don't collapse. So the todo item "Bundle box-to-phone packets every 20 ms" is added anyway.
+3. **Echoes:** not the biggest share after voice in the 100-box runs: relays lead in all of them, and after relays, phone frames lead in 7 of 12 and echoes in 5. But echoes grow with the square of the group, and at 100 boxes they're as many frames as four talkers' voice. So "Scale echoes with group size" is added anyway.
+4. **Long convoys:** delivery 8+ hops away in a 200-box convoy is 4–73%, under 95%. Recorded beside D21.
+5. **The relay rule** gets its own todo item (M1), to be simulated before the 10-box bench: boxes that relay only when the sender names them.

@@ -15,7 +15,8 @@ import android.os.PowerManager
 
 /**
  * Keeps a ride alive with the screen off or the app swiped away (architecture §4.1): a foreground service of types
- * microphone and connected device, with an ongoing notification and a partial wake lock.
+ * microphone and connected device, and location when the ride reports GPS for field tests, with an ongoing
+ * notification and a partial wake lock.
  */
 class RideService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
@@ -36,10 +37,16 @@ class RideService : Service() {
             .setContentIntent(open)
             .build()
         if (Build.VERSION.SDK_INT >= 30) {
+            val location = if (intent?.getBooleanExtra(EXTRA_LOCATION, false) == true) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            } else {
+                0
+            }
             startForeground(
                 ID,
                 notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
+                    location,
             )
         } else {
             startForeground(ID, notification)
@@ -62,10 +69,13 @@ class RideService : Service() {
         private const val CHANNEL = "ride"
         private const val ID = 1
         private const val EXTRA_TEXT = "text"
+        private const val EXTRA_LOCATION = "location"
         private const val MAX_RIDE_MS = 12 * 60 * 60 * 1000L // longer than any riding day
 
-        fun start(context: Context, text: String) {
-            context.startForegroundService(Intent(context, RideService::class.java).putExtra(EXTRA_TEXT, text))
+        fun start(context: Context, text: String, location: Boolean) {
+            context.startForegroundService(
+                Intent(context, RideService::class.java).putExtra(EXTRA_TEXT, text).putExtra(EXTRA_LOCATION, location),
+            )
         }
 
         fun stop(context: Context) {

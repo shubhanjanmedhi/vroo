@@ -12,6 +12,7 @@ import 'package:vroo_net/vroo_net.dart';
 import 'package:vroo_protocol/vroo_protocol.dart';
 
 import '../diag/clock.dart';
+import '../diag/geo.dart';
 import '../diag/ride_log.dart';
 import '../net/box_setup.dart';
 import '../net/group_link.dart';
@@ -63,8 +64,9 @@ class _RideScreenState extends State<RideScreen> {
   File? _logFile;
   StreamSubscription<RideState>? _states;
   RideState _state = const RideState();
-  bool _running = false;
+  bool _running = false, _diagnostics = false;
   double _thresholdDb = 12;
+  int _pretendTalkers = 0; // every ride starts with none
 
   @override
   void initState() {
@@ -84,6 +86,7 @@ class _RideScreenState extends State<RideScreen> {
     final store = RiderStore();
     final threshold = await store.micSensitivityDb();
     final relay = parseRelayAddress(await store.relayServer()), mode = await store.boxMode();
+    final diagnostics = await store.diagnostics();
     final keys = await GroupKeys.derive(widget.group.secret);
     final dir = await getApplicationDocumentsDirectory();
     final file = File('${dir.path}/ride_${DateTime.now().toUtc().toIso8601String().replaceAll(':', '-')}.txt');
@@ -94,6 +97,7 @@ class _RideScreenState extends State<RideScreen> {
         'group': widget.group.name,
         'relay': relay ?? 'none',
         'mode': mode.name,
+        'diagnostics': diagnostics ? 'on' : 'off',
       });
     if (!mounted) {
       await log.close(); // the screen closed while it was starting
@@ -113,9 +117,11 @@ class _RideScreenState extends State<RideScreen> {
       clock: _clock,
       log: log,
       sensitivityDb: threshold,
+      diagnostics: diagnostics,
     );
     setState(() {
       _thresholdDb = threshold;
+      _diagnostics = diagnostics;
       _logFile = file;
       _log = log;
       _engine = engine;
@@ -163,6 +169,13 @@ class _RideScreenState extends State<RideScreen> {
         onShareLog: _logFile == null ? null : _shareLog,
         onOpenSettings: openAppSettings,
         nowMs: _clock.nowMs(),
+        diagnostics: _diagnostics,
+        onBoxRadio: (r) => _engine?.setBoxRadio(r),
+        pretendTalkers: _pretendTalkers,
+        onPretendTalkers: (k) {
+          setState(() => _pretendTalkers = k);
+          _engine?.pretendTalkers = k;
+        },
       );
 }
 
@@ -181,6 +194,10 @@ class RideView extends StatelessWidget {
     required this.onShareLog,
     required this.onOpenSettings,
     required this.nowMs,
+    required this.diagnostics,
+    required this.onBoxRadio,
+    required this.pretendTalkers,
+    required this.onPretendTalkers,
   });
 
   final RideState state;
@@ -199,6 +216,16 @@ class RideView extends StatelessWidget {
 
   /// The clock the riders' lastHeardMs are on.
   final int nowMs;
+
+  /// Shows the Field test section (DG1).
+  final bool diagnostics;
+
+  /// The rider picked a speed for their box's radio.
+  final ValueChanged<BoxRadio> onBoxRadio;
+
+  /// Pretend extra talkers now (0–4), and the rider changing that.
+  final int pretendTalkers;
+  final ValueChanged<int> onPretendTalkers;
 
   @override
   Widget build(BuildContext context) {
@@ -228,9 +255,8 @@ class RideView extends StatelessWidget {
         },
         if (box != null)
           ListTile(
-            title: Text('Box ${box.ssid}: ${link?.boxUp == true ? 'up' : 'down'}'),
-            subtitle:
-                status == null ? null : Text('${status.phones} phones · drops dup ${status.dropDup} tag ${status.dropTag}'),
+            title: Text('Box ${box.ssid}: ${link?.boxUp == true ? 'up' : 'down'}${_neighboursPart()}'),
+            subtitle: status == null ? null : Text(_boxCounters(status)),
           ),
         if (hint != null) ListTile(leading: const Icon(Icons.info_outline), title: Text(hint)),
         for (final line in _clockLines()) ListTile(leading: const Icon(Icons.schedule), title: Text(line)),
@@ -258,6 +284,48 @@ class RideView extends StatelessWidget {
             onChanged: (v) => onThreshold(30 - v),
           ),
         ),
+        if (diagnostics && running) ...[
+          const Divider(),
+          Text('Field test', style: Theme.of(context).textTheme.titleMedium),
+          ListTile(
+            title: const Text('Pretend talkers'),
+            subtitle: const Text('Loads the links as if more riders were talking'),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              IconButton(
+                tooltip: 'Fewer',
+                icon: const Icon(Icons.remove),
+                onPressed: pretendTalkers > 0 ? () => onPretendTalkers(pretendTalkers - 1) : null,
+              ),
+              Text('$pretendTalkers'),
+              IconButton(
+                tooltip: 'More',
+                icon: const Icon(Icons.add),
+                onPressed: pretendTalkers < 4 ? () => onPretendTalkers(pretendTalkers + 1) : null,
+              ),
+            ]),
+          ),
+        ],
+        if (diagnostics && running && box != null)
+          ListTile(
+            title: const Text('Box radio'),
+            subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const SizedBox(height: 8),
+              SegmentedButton<BoxRadio>(
+                segments: const [
+                  ButtonSegment(value: BoxRadio.lr250, label: Text('Furthest')),
+                  ButtonSegment(value: BoxRadio.lr500, label: Text('Far')),
+                  ButtonSegment(value: BoxRadio.fast1m, label: Text('Fast')),
+                ],
+                selected: {?status?.mesh?.radio}, // the box's own report, so it shows what the box really uses
+                emptySelectionAllowed: true,
+                onSelectionChanged: (picked) {
+                  if (picked.isNotEmpty) onBoxRadio(picked.first);
+                },
+              ),
+              const SizedBox(height: 4),
+              const Text('Furthest: long range 250k · Far: long range 500k · Fast: 1 Mbps'),
+            ]),
+          ),
         const Divider(),
         Text('Riders', style: Theme.of(context).textTheme.titleMedium),
         if (peers.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('Nobody heard yet.')),
@@ -273,6 +341,23 @@ class RideView extends StatelessWidget {
         ),
       ]),
     ));
+  }
+
+  /// What a firmware-2 box hears, while it's up: " · 2 boxes, best -61 dBm", or " · no other boxes".
+  String _neighboursPart() {
+    final mesh = state.link?.boxUp == true ? state.link?.status?.mesh : null;
+    if (mesh == null) return '';
+    final best = mesh.neighbours.firstOrNull?.rssi;
+    return switch (mesh.neighbourCount) {
+      0 => ' · no other boxes',
+      final n => ' · $n ${n == 1 ? 'box' : 'boxes'}${best == null ? '' : ', best $best dBm'}',
+    };
+  }
+
+  static String _boxCounters(BoxStatus s) {
+    final m = s.mesh;
+    return '${s.phones} phones · drops dup ${s.dropDup} tag ${s.dropTag}'
+        '${m == null ? '' : ' · relayed ${m.relayed} · cap ${m.dropCap} · air ${m.dropAir}'}';
   }
 
   String _audioLine() {
@@ -339,6 +424,7 @@ class RideView extends StatelessWidget {
   String _riderLine(PeerInfo p, VoiceStats? voice) {
     final parts = [
       ?p.lastPath?.name, // box or internet
+      if (metresTo(state.fix, p.lat, p.lon) case final m?) '$m m', // with diagnostics on, on both phones
       'heard ${((nowMs - p.lastHeardMs) / 1000).toStringAsFixed(0)} s ago',
     ];
     if (p.rttMs case final rtt?) parts.add('$rtt ms round trip');

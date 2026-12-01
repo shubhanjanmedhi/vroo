@@ -6,11 +6,11 @@
 
 ![Status: prototype](https://img.shields.io/badge/status-prototype-orange) ![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-blue) ![Platforms: iOS 17+ and Android 10+](https://img.shields.io/badge/platforms-iOS%2017%2B%20%7C%20Android%2010%2B-lightgrey)
 
-**Status, 2026-11-25: an early prototype.**
+**Status, 2026-12-01: an early prototype.**
 
 - **Voice works on the bench.** An iPhone and an Android phone talk both ways through an ESP32 box, over the loudspeaker or earphones, with a round trip of 10–30 ms.
 - **Voice over mobile data is built,** through a small relay server, and waiting for its first device test.
-- **The box-to-box radio link comes next.**
+- **The box-to-box radio link is built** and waits for more boards to test. A simulator of up to 200 boxes found what to fix before big groups.
 - Nothing has been tested on a bike yet. Bench results are in [docs/test-plan.md](docs/test-plan.md) §5.
 
 ⭐ Star or watch the repository to follow along, or [help build it](CONTRIBUTING.md).
@@ -89,7 +89,7 @@ There are no ready-made builds yet. For now, you build it yourself and install i
 | Milestone | What | State |
 |---|---|---|
 | M0 | Tooling, repository, devices | Done, apart from more ESP32 boards for box-to-box tests |
-| M1 | The risky parts on real phones and boxes: box link, voice, mobile data, box-to-box range, Bluetooth fallback | In progress: the box link and voice work on the bench ([Plans A and B](docs/superpowers/plans/)); mobile data is built ([Plan E](docs/superpowers/plans/2026-11-18-plan-e-mobile-data.md)); box-to-box is next ([Plan C](docs/superpowers/plans/2026-10-31-plan-c-box-mesh.md)) |
+| M1 | The risky parts on real phones and boxes: box link, voice, mobile data, box-to-box range, Bluetooth fallback | In progress: the box link and voice work on the bench ([Plans A and B](docs/superpowers/plans/)); mobile data is built ([Plan E](docs/superpowers/plans/2026-11-18-plan-e-mobile-data.md)); box-to-box is built, and its bench waits for boards ([Plan C](docs/superpowers/plans/2026-10-31-plan-c-box-mesh.md)) |
 | M2 | First full version, tested by the founder's riding group | Planned |
 | M3 | Public release: builds anyone can install, a demo from a real ride, and a relay server that's easy to run | Planned |
 

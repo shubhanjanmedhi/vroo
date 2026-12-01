@@ -20,7 +20,15 @@ static volatile led_mode_t s_mode;
 static void led_task(void *arg) {
     (void)arg;
     for (uint32_t tick = 0;; tick++) { // one tick every 100 ms
-        bool on = s_mode == LED_PHONE || (s_mode == LED_SETUP && tick % 10 < 5) || (s_mode == LED_NO_PHONE && tick % 20 == 0);
+        uint32_t t = tick % 20;
+        bool on;
+        switch (s_mode) {
+        case LED_SETUP: on = tick % 10 < 5; break;
+        case LED_NO_PHONE: on = t == 0; break;
+        case LED_NO_PHONE_BOXES: on = t == 0 || t == 2; break;
+        case LED_PHONE_BOXES: on = t != 0; break;
+        default: on = true; break; // LED_PHONE
+        }
         gpio_set_level(CONFIG_VROO_LED_GPIO, on ? LED_ON : !LED_ON);
         vTaskDelay(pdMS_TO_TICKS(100));
     }

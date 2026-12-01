@@ -8,7 +8,9 @@ import 'package:vroo_net/vroo_net.dart';
 import 'package:vroo_protocol/vroo_protocol.dart';
 
 import '../diag/clock.dart';
+import '../diag/geo.dart';
 import '../diag/ride_log.dart';
+import 'fill.dart';
 import 'peer.dart';
 import 'relay_address.dart';
 
@@ -150,6 +152,42 @@ class GroupLink {
   /// What this phone's heartbeat says about its rider: talking now, and on a phone call.
   bool talking = false, onCall = false;
 
+  /// With diagnostics on, heartbeats carry this phone's [fix] (no position before the first), for field tests only
+  /// (spec PS3).
+  bool diagnostics = false;
+  Fix? fix;
+
+  final _lost = <int>{}; // riders silent for 4 heartbeat intervals, logged once each time
+  final _fills = <FillStream>[]; // this phone's pretend talkers
+  final _fillHeard = <int, FillStats>{};
+  Timer? _fillTimer;
+
+  /// Pretend extra talkers (0–4, field tests only): each sends a FILL every 20 ms as its own rider, on every path
+  /// that's on, as voice would go. Every ride starts with none, and a stopped link has none.
+  int get pretendTalkers => _fills.length;
+  set pretendTalkers(int k) {
+    k = _running ? k.clamp(0, 4) : 0;
+    while (_fills.length > k) {
+      _fills.removeLast();
+    }
+    while (_fills.length < k) {
+      _fills.add(FillStream(_random, notId: myId));
+    }
+    if (k == 0) {
+      _fillTimer?.cancel();
+      _fillTimer = null;
+    } else {
+      _fillTimer ??= Timer.periodic(const Duration(milliseconds: 20), (_) {
+        for (final f in _fills) {
+          unawaited(_sendAs(f.src, f.session, f.seq++, PacketType.fill, f.nextPayload(_random)));
+        }
+      });
+    }
+  }
+
+  /// FILL heard from other phones' pretend talkers, by their rider IDs.
+  Map<int, FillStats> get fillHeard => Map.unmodifiable(_fillHeard);
+
   /// After every change, and every second.
   Stream<GroupLinkState> get states => _states.stream;
 
@@ -158,6 +196,11 @@ class GroupLink {
 
   /// Sends one voice frame, sealed with the same sequence counter as every other packet.
   Future<void> sendVoice(VoiceFrame frame) => _send(PacketType.voice, encodeVoice(frame));
+
+  /// Sends [c] to the box's control port; only the fields set change. Nothing without a box.
+  Future<void> configureBox(BoxConfig c) async {
+    if (boxSetUp && _running) await net.sendToBox(encodeBoxConfig(c), port: boxControlPort);
+  }
 
   int get session => _session;
 
@@ -174,6 +217,7 @@ class GroupLink {
   }
 
   Future<void> stop() async {
+    pretendTalkers = 0;
     _beatTimer?.cancel();
     _probeTimer?.cancel();
     _statusWatchdog?.cancel();
@@ -190,13 +234,18 @@ class GroupLink {
         flags: (_boxUp ? BeatFlags.hasBox : 0) |
             (dataPathOn ? BeatFlags.hasInternet : 0) |
             (talking ? BeatFlags.talking : 0) |
-            (onCall ? BeatFlags.onCall : 0),
+            (onCall ? BeatFlags.onCall : 0) |
+            (diagnostics ? BeatFlags.diagnostics : 0),
         battery: 255, // unknown
         sentAtMs: _wallMs(), // the wall clock, so the others can tell a replayed heartbeat (architecture §5.2)
         btNeighbors: const [],
         name: myName,
+        lat: fix?.lat,
+        lon: fix?.lon,
+        accuracyM: fix?.accuracyM,
       )),
     ));
+    _logLost();
     final on = dataPathOn;
     if (on != _dataPathWas) {
       _dataPathWas = on;
@@ -204,6 +253,18 @@ class GroupLink {
     }
     _electBridge();
     _emit();
+  }
+
+  /// Logs `peer_lost` once each time a rider falls silent for 4 heartbeat intervals, with how far away they were.
+  void _logLost() {
+    final now = clock.nowMs();
+    for (final p in _peers.values) {
+      if (now - p.lastHeardMs <= _peerLostMs) {
+        _lost.remove(p.id);
+      } else if (_lost.add(p.id)) {
+        log.write('peer_lost', {'peer': p.name, 'dist': ?metresTo(fix, p.lat, p.lon)});
+      }
+    }
   }
 
   /// This phone bridges its box riders to the internet (architecture §6.4) when its data path and box are both up,
@@ -236,9 +297,11 @@ class GroupLink {
   }
 
   /// Seals with the next seq (shared by every packet type) and sends it on every path that's on.
-  Future<void> _send(int type, Uint8List payload) async {
+  Future<void> _send(int type, Uint8List payload) => _sendAs(myId, _session, _seq++, type, payload);
+
+  Future<void> _sendAs(int src, int session, int seq, int type, Uint8List payload) async {
     final header =
-        PacketHeader(version: protocolVersion, type: type, ttl: originTtl, src: myId, session: _session, seq: _seq++);
+        PacketHeader(version: protocolVersion, type: type, ttl: originTtl, src: src, session: session, seq: seq);
     final envelope = wrapEnvelope(keys.tag, await _sealer.seal(header, payload));
     if (!_running) return;
     if (boxSetUp) unawaited(net.sendToBox(envelope, port: boxDataPort));
@@ -288,7 +351,7 @@ class GroupLink {
       _drop('auth');
       return;
     }
-    if (header.src == myId) return; // our own packet, back through another box's relay
+    if (header.src == myId || _fills.any((f) => f.src == header.src)) return; // ours, back through another box
     final opened = await _sealer.open(envelope.packet);
     if (opened == null) {
       _drop('auth');
@@ -327,9 +390,16 @@ class GroupLink {
         if (voice == null) return;
         _peers[h.src]?.lastHeardMs = clock.nowMs(); // talking shows the rider is still here
         _voices.add(HeardVoice(h.src, h.session, voice));
+      case PacketType.fill: // counted, never played; a pretend talker isn't a rider
+        if (opened.payload.length >= 4) {
+          (_fillHeard[h.src] ??= FillStats()).add(ByteData.sublistView(opened.payload).getUint32(0));
+        }
+        return;
     }
     _heardOn(h.src, path); // after handling, so a rider's first heartbeat counts too
-    _peers[h.src]?.lastPath = path;
+    _peers[h.src]
+      ?..lastPath = path
+      ..lastTtl = h.ttl;
     _bridgeOn(datagram, h.src, path);
   }
 
@@ -358,7 +428,13 @@ class GroupLink {
     final now = clock.nowMs();
     final known = _peers[h.src];
     final peer = known ?? (_peers[h.src] = PeerInfo(id: h.src, name: beat.name, lastHeardMs: now));
-    if (known != null && now - known.lastHeardMs > _peerLostMs) log.write('peer_back', {'peer': beat.name});
+    peer
+      ..lat = beat.lat
+      ..lon = beat.lon
+      ..accuracyM = beat.accuracyM;
+    if (known != null && now - known.lastHeardMs > _peerLostMs) {
+      log.write('peer_back', {'peer': beat.name, 'dist': ?metresTo(fix, peer.lat, peer.lon)});
+    }
     peer
       ..name = beat.name
       ..lastHeardMs = now

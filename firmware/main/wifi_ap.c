@@ -45,9 +45,16 @@ void wifi_ap_start(uint32_t box_id, const vw_box_config_t *cfg) {
         wc.ap.authmode = WIFI_AUTH_WPA2_PSK;
         strlcpy((char *)wc.ap.password, cfg->password, sizeof wc.ap.password);
     }
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
+    ESP_ERROR_CHECK(esp_wifi_set_mode(cfg ? WIFI_MODE_APSTA : WIFI_MODE_AP));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &wc));
     ESP_ERROR_CHECK(esp_wifi_start());
+    if (cfg) {
+        // Long range on the station only: a hotspot with it on sends its beacons in long-range mode, which phones
+        // can't see. With 11b on too, the station hears boxes at every radio speed.
+        ESP_ERROR_CHECK(esp_wifi_set_protocol(WIFI_IF_AP, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N));
+        ESP_ERROR_CHECK(esp_wifi_set_protocol(
+            WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR));
+    }
     if (cfg) {
         ESP_LOGI(TAG, "normal mode ssid=%s ch=%d", (char *)wc.ap.ssid, wc.ap.channel);
     } else {

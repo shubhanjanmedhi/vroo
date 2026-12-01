@@ -24,6 +24,9 @@ class FakeVrooAudio implements VrooAudio {
   final played = <Int16List>[];
   final spoken = <String>[];
   bool running = false;
+
+  /// Whether the last [start] asked for location; null before any.
+  bool? startedWithLocation;
   final _mic = StreamController<Int16List>.broadcast(sync: true);
   final _events = StreamController<AudioEvent>.broadcast(sync: true);
 
@@ -38,7 +41,8 @@ class FakeVrooAudio implements VrooAudio {
   Stream<AudioEvent> get events => _events.stream;
 
   @override
-  Future<StartResult> start({required String notificationText}) async {
+  Future<StartResult> start({required String notificationText, bool location = false}) async {
+    startedWithLocation = location;
     await startGate?.future;
     running = startResult == StartResult.started;
     return startResult;

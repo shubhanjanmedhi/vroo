@@ -52,6 +52,7 @@ class _AudioCheckState extends State<AudioCheck> {
         InterruptionChanged(:final began) => 'interruption ${began ? 'began' : 'ended'}',
         RouteChanged(:final output, :final name, :final hardwareRate) => 'route ${output.name} $name $hardwareRate Hz',
         AudioFailed(:final message) => 'failed: $message',
+        LocationFix(:final lat, :final lon, :final accuracyM) => 'location $lat, $lon ±$accuracyM m',
       });
     });
     _mic = _audio.micFrames.listen(_onMic);

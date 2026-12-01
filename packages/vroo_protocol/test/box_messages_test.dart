@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:vroo_protocol/vroo_protocol.dart';
@@ -31,6 +32,55 @@ void main() {
     expect(hex(encodeBoxStatus(s)), statusHex);
     expect(decodeBoxStatus(unhex(statusHex)), s);
     expect(decodeBoxStatus(unhex(statusHex).sublist(0, 29)), isNull);
+  });
+  test('a radio config is the mask then the four fields', () {
+    final b = encodeBoxConfig(const BoxConfig(radio: BoxRadio.lr250, txPowerQdbm: 60, talkerCap: 3, ttl: 2));
+    expect(b, [1, 0x10, 0x78, 0, 60, 3, 2]);
+    final c = decodeBoxConfig(b)!;
+    expect([c.radio, c.txPowerQdbm, c.talkerCap, c.ttl, c.groupTag, c.channel], [BoxRadio.lr250, 60, 3, 2, null, null]);
+  });
+  test('out-of-range radio values are refused', () {
+    for (final (bit, value) in [(0x08, 3), (0x10, 7), (0x10, 81), (0x20, 0), (0x20, 9), (0x40, 0), (0x40, 17)]) {
+      expect(decodeBoxConfig(Uint8List.fromList([1, 0x10, bit, value])), isNull, reason: 'mask $bit value $value');
+    }
+  });
+  test('a firmware-1 status has no mesh', () => expect(decodeBoxStatus(unhex(statusHex))!.mesh, isNull));
+  const mesh = BoxMesh(
+      rxFromBoxes: 500, txToBoxes: 120, relayed: 20, dropCap: 2, dropAir: 1, radio: BoxRadio.lr500, txPowerQdbm: 80,
+      talkerCap: 4, ttl: 16, stackFreeMin: 1200, heapFreeMin: 90000, neighbourCount: 2,
+      neighbours: [BoxNeighbour(0x0D0E0F, -61), BoxNeighbour(0x0A0B0C, -75)]);
+  const meshStatus = BoxStatus(
+      boxId: 0x00A1B2C3, fwVersion: 2, uptimeS: 3600, setupMode: false, phones: 2, rxFromPhones: 100, txToPhones: 90,
+      dropDup: 3, dropTag: 1, mesh: mesh);
+  test('a firmware-2 status carries the mesh and its neighbours', () {
+    final b = encodeBoxStatus(meshStatus);
+    expect(b.length, 72);
+    expect(decodeBoxStatus(b), meshStatus);
+  });
+  test('a status whose neighbour list overruns the bytes keeps the base fields', () {
+    final s = decodeBoxStatus(encodeBoxStatus(meshStatus).sublist(0, 71))!;
+    expect([s.mesh, s.boxId], [null, 0x00A1B2C3]);
+  });
+  const beacon =
+      BoxBeacon(boxId: 0xA1B2C3, fwVersion: 2, intervalMs: 1100, neighbourCount: 11, listed: [BoxNeighbour(0x0D0E0F, -70)]);
+  test('a beacon travels inside the envelope', () {
+    final f = encodeBoxBeacon(unhex(tagHex), beacon);
+    expect(hex(f.sublist(0, 10)), '${tagHex}0112');
+    expect(f[16], 11); // the interval, in tenths of a second
+    expect(f.length, 8 + 11 + 5);
+    final d = decodeBoxBeacon(f)!;
+    expect([hex(d.groupTag), d.beacon], [tagHex, beacon]);
+  });
+  test('malformed beacons are refused', () {
+    final one = encodeBoxBeacon(unhex(tagHex), beacon);
+    final empty = encodeBoxBeacon(
+        unhex(tagHex), const BoxBeacon(boxId: 1, fwVersion: 2, intervalMs: 1000, neighbourCount: 0, listed: []));
+    expect(decodeBoxBeacon(Uint8List.fromList([...empty, ...List.filled(5 * 17, 0)])..[18] = 17), isNull); // 17 listed
+    expect(decodeBoxBeacon(Uint8List.fromList(one)..[18] = 3), isNull); // 3 listed, room for 1
+    expect(decodeBoxBeacon(empty.sublist(0, 18)), isNull);
+    expect(decodeBoxBeacon(Uint8List.fromList(one)..[9] = 2), isNull); // a packet's type byte
+    expect(decodeBoxBeacon(Uint8List.fromList(one)..[16] = 9), isNull); // an interval under 1 s
+    expect(decodeBoxBeacon(Uint8List.fromList(one)..[16] = 101), isNull); // over 10 s
   });
   test('box names and passwords', () {
     expect(boxSsid(0x00A1B2C3), 'Vroo-A1B2C3');

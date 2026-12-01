@@ -9,7 +9,7 @@ import 'net/group_link.dart';
 /// settings.
 class RiderStore {
   static const _idKey = 'rider_id', _nameKey = 'rider_name', _micKey = 'mic_sensitivity_db';
-  static const _relayKey = 'relay_server', _modeKey = 'box_mode';
+  static const _relayKey = 'relay_server', _modeKey = 'box_mode', _diagnosticsKey = 'diagnostics';
 
   Future<int> id() async {
     final prefs = await SharedPreferences.getInstance();
@@ -40,4 +40,9 @@ class RiderStore {
       BoxMode.values.asNameMap()[(await SharedPreferences.getInstance()).getString(_modeKey)] ?? BoxMode.boxAndData;
 
   Future<void> saveBoxMode(BoxMode mode) async => (await SharedPreferences.getInstance()).setString(_modeKey, mode.name);
+
+  /// The field-test extras (DG1–DG3): off until the rider switches them on.
+  Future<bool> diagnostics() async => (await SharedPreferences.getInstance()).getBool(_diagnosticsKey) ?? false;
+
+  Future<void> saveDiagnostics(bool on) async => (await SharedPreferences.getInstance()).setBool(_diagnosticsKey, on);
 }

@@ -2,12 +2,14 @@
 import 'dart:async';
 
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vroo/net/box_connection.dart';
 import 'package:vroo/net/group_link.dart';
 import 'package:vroo/net/peer.dart';
 import 'package:vroo/ride/ride_engine.dart';
 import 'package:vroo_audio/vroo_audio.dart';
+import 'package:vroo_protocol/vroo_protocol.dart';
 
 import '../fake_box.dart';
 import 'ride_harness.dart';
@@ -278,5 +280,78 @@ void main() {
         fa.elapse(const Duration(seconds: 5));
         expect(r.b.logText, contains(',stats,peer=A rx='));
         expect(r.b.logText, contains(',stats,peer=me tx='));
+      }));
+
+  test('choosing a box radio sends a BOX_CONFIG to the control port', () => fakeAsync((fa) {
+        final r = RideRig()..startBoth(fa);
+        r.a.engine.setBoxRadio(BoxRadio.fast1m);
+        fa.flushMicrotasks();
+        final expected = encodeBoxConfig(const BoxConfig(radio: BoxRadio.fast1m));
+        expect(r.a.net.sentToBox.any((x) => x.$1 == boxControlPort && listEquals(x.$2, expected)), isTrue);
+      }));
+
+  test("the 5 s stats include the box line, and each rider's ttl", () => fakeAsync((fa) {
+        final r = RideRig();
+        r.box.status = meshStatus;
+        r.startBoth(fa);
+        r.a.talk();
+        fa.elapse(const Duration(seconds: 5));
+        expect(
+            r.b.logText,
+            contains(',box,nb=2 best=-61 radio=lr500 rx_air=500 tx_air=120 relayed=20 cap=2 air=1 stack=1200 '
+                'heap=90000 nbs=0D0E0F:-61;0A0B0C:-75'));
+        expect(r.b.logText, contains(' ttl=16')); // A's voice came straight through the one box
+      }));
+
+  test('with diagnostics on, the audio service starts with location', () => fakeAsync((fa) {
+        final r = RideRig(diagnostics: true)..startBoth(fa);
+        expect(r.a.audio.startedWithLocation, isTrue);
+        final plain = RideRig()..startBoth(fa);
+        expect(plain.a.audio.startedWithLocation, isFalse);
+      }));
+
+  test("the stats give each rider's distance", () => fakeAsync((fa) {
+        final r = RideRig(diagnostics: true)..startBoth(fa);
+        r.a.audio.emit(LocationFix(12.97250, 77.5946, 5)); // A is 100 m north of B
+        r.b.audio.emit(LocationFix(12.9716, 77.5946, 5));
+        r.a.talk();
+        fa.elapse(const Duration(seconds: 5));
+        expect(r.b.logText, contains(' dist=100'));
+      }));
+
+  test('fill stats are logged every 5 s', () => fakeAsync((fa) {
+        final r = RideRig(diagnostics: true)..startBoth(fa);
+        r.a.engine.pretendTalkers = 1;
+        fa.elapse(const Duration(seconds: 5));
+        expect(r.b.logText, matches(RegExp(r',stats,peer=fill-[0-9a-f]+ rx=\d+ lost=0\n')));
+      }));
+
+  test('field-test controls do nothing once the ride has stopped', () => fakeAsync((fa) {
+        final r = RideRig(diagnostics: true)..startBoth(fa);
+        r.a
+          ..stopMic()
+          ..engine.stop();
+        fa.flushMicrotasks();
+        final logged = r.a.logText.length, sent = r.a.net.sentToBox.length;
+        r.a.engine
+          ..pretendTalkers = 2
+          ..setBoxRadio(BoxRadio.fast1m);
+        fa.elapse(const Duration(seconds: 1));
+        expect([r.a.logText.length, r.a.net.sentToBox.length], [logged, sent]); // its log is closed by then
+      }));
+
+  test('the box line is logged only while the box is up', () => fakeAsync((fa) {
+        final r = RideRig();
+        r.box.status = meshStatus;
+        r.a.engine.start();
+        r.a.startMic();
+        r.box.sendStatus();
+        final statuses = Timer.periodic(const Duration(seconds: 1), (_) => r.box.sendStatus());
+        int boxLines() => RegExp(',box,nb=').allMatches(r.a.logText).length;
+        fa.elapse(const Duration(seconds: 5));
+        expect(boxLines(), 1);
+        statuses.cancel(); // the box goes quiet: down 3 s later
+        fa.elapse(const Duration(seconds: 10));
+        expect(boxLines(), 1); // nothing stale at 10 s and 15 s
       }));
 }

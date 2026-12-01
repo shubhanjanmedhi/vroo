@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import AVFoundation
 import CallKit
+import CoreLocation
 import Flutter
 import UIKit
 import os
@@ -26,6 +27,7 @@ public class VrooAudioPlugin: NSObject, FlutterPlugin, CXCallObserverDelegate {
   private var callState = "idle"
   private var restartGeneration = 0
   private var synthesizer: AVSpeechSynthesizer?
+  private var location: RideLocation?  // GPS for field tests, while a ride started with location runs
 
   private static let frameSamples = 320
   private static let rate = 16000.0
@@ -48,7 +50,7 @@ public class VrooAudioPlugin: NSObject, FlutterPlugin, CXCallObserverDelegate {
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
     switch call.method {
-    case "start": start(result: result)
+    case "start": start(location: args["location"] as? Bool == true, result: result)
     case "stop":
       stop()
       result(nil)
@@ -65,13 +67,20 @@ public class VrooAudioPlugin: NSObject, FlutterPlugin, CXCallObserverDelegate {
 
   // MARK: Start and stop
 
-  private func start(result: @escaping FlutterResult) {
+  private func start(location: Bool, result: @escaping FlutterResult) {
     if running { return result("started") }
+    let started: (String) -> Void = { answer in
+      if answer == "started" && location {
+        self.location = RideLocation { [weak self] in self?.emit($0) }
+        self.location?.start()
+      }
+      result(answer)
+    }
     switch AVAudioApplication.shared.recordPermission {
-    case .granted: result(startNow())
+    case .granted: started(startNow())
     case .undetermined:
       AVAudioApplication.requestRecordPermission { granted in
-        DispatchQueue.main.async { result(granted ? self.startNow() : "micDenied") }
+        DispatchQueue.main.async { started(granted ? self.startNow() : "micDenied") }
       }
     default: result("micDenied")
     }
@@ -100,6 +109,8 @@ public class VrooAudioPlugin: NSObject, FlutterPlugin, CXCallObserverDelegate {
   }
 
   private func stop() {
+    location?.stop()
+    location = nil
     running = false
     interrupted = false
     restartGeneration += 1
@@ -500,6 +511,41 @@ private final class Ring {
 }
 
 /// Hands an event channel's sink to a closure.
+/// The phone's position about once a second, from Core Location, for field tests (diagnostics only, spec PS3). It asks
+/// for the permission itself; fixes start once it's given.
+private final class RideLocation: NSObject, CLLocationManagerDelegate {
+  private let manager = CLLocationManager()
+  private let emit: ([String: Any]) -> Void
+
+  init(emit: @escaping ([String: Any]) -> Void) {
+    self.emit = emit
+    super.init()
+    manager.delegate = self
+    manager.desiredAccuracy = kCLLocationAccuracyBest
+    manager.activityType = .automotiveNavigation
+    manager.pausesLocationUpdatesAutomatically = false
+    manager.showsBackgroundLocationIndicator = true
+  }
+
+  func start() {
+    if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
+    // Background fixes need the location background mode: without it, iOS stops the app for asking.
+    let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] ?? []
+    if modes.contains("location") { manager.allowsBackgroundLocationUpdates = true }
+    manager.startUpdatingLocation()
+  }
+
+  func stop() { manager.stopUpdatingLocation() }
+
+  func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    guard let fix = locations.last, fix.horizontalAccuracy >= 0 else { return }  // negative: no position
+    emit([
+      "type": "location", "lat": fix.coordinate.latitude, "lon": fix.coordinate.longitude,
+      "accuracy": Int(fix.horizontalAccuracy.rounded()),
+    ])
+  }
+}
+
 private final class Sink: NSObject, FlutterStreamHandler {
   private let set: (FlutterEventSink?) -> Void
 

@@ -19,6 +19,12 @@ void main() {
     await BoxStore().save(const SavedBox(boxId: 0x00A1B2C3, ssid: 'Vroo-A1B2C3', password: 'abcd-efgh-jkmn-pqrs'));
     expect((await BoxStore().load())!.ssid, 'Vroo-A1B2C3');
   });
+  test('diagnostics stay off until switched on', () async {
+    SharedPreferences.setMockInitialValues({});
+    expect(await RiderStore().diagnostics(), isFalse);
+    await RiderStore().saveDiagnostics(true);
+    expect(await RiderStore().diagnostics(), isTrue);
+  });
   test('the rider ID is made once and kept', () async {
     SharedPreferences.setMockInitialValues({});
     final id = await RiderStore().id();

@@ -7,6 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -20,6 +23,7 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AudioEffect
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -73,6 +77,7 @@ class VrooAudioPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     private var scoWaiting = false
     private var scoReceiverRegistered = false
     private var resumeTries = 0
+    private var locating = false
 
     private var tts: TextToSpeech? = null
     private var ttsReady: Boolean? = null // null until the engine has started
@@ -106,7 +111,9 @@ class VrooAudioPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
-            "start" -> result.success(start(call.argument<String>("notificationText") ?: "Riding"))
+            "start" -> result.success(
+                start(call.argument<String>("notificationText") ?: "Riding", call.argument<Boolean>("location") == true),
+            )
             "stop" -> {
                 stop()
                 result.success(null)
@@ -129,7 +136,7 @@ class VrooAudioPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
     // ---- Start and stop ----
 
-    private fun start(notificationText: String): String {
+    private fun start(notificationText: String, location: Boolean): String {
         if (running) return "started"
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             return "micDenied"
@@ -148,8 +155,11 @@ class VrooAudioPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             startStreams()
             route()
             // Last: once the service is asked to start it must reach startForeground, and a stop before that crashes
-            // the app. The app is in the foreground here, so the mic may open first.
-            RideService.start(context, notificationText)
+            // the app. The app is in the foreground here, so the mic may open first. Location only once it's allowed:
+            // Android won't start a location service without the permission.
+            val locate = location && canLocate()
+            RideService.start(context, notificationText, locate)
+            if (locate) startLocation()
             "started"
         } catch (e: Exception) {
             Log.e(TAG, "start failed", e)
@@ -159,6 +169,7 @@ class VrooAudioPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     }
 
     private fun stop() {
+        stopLocation()
         stopStreams()
         focus?.let { audio.abandonAudioFocusRequest(it) }
         focus = null
@@ -174,6 +185,47 @@ class VrooAudioPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         audio.mode = AudioManager.MODE_NORMAL
         callState = "idle"
         RideService.stop(context)
+    }
+
+    // ---- Location, for field tests (diagnostics only) ----
+
+    private fun canLocate() = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        .any { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+
+    // All four methods, as Android 10 and 11 call the ones that later became default methods.
+    private val locationListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            emit(mapOf(
+                "type" to "location",
+                "lat" to location.latitude,
+                "lon" to location.longitude,
+                "accuracy" to location.accuracy.toInt(),
+            ))
+        }
+
+        @Deprecated("Called only before Android 10's replacement", ReplaceWith(""))
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+
+        override fun onProviderEnabled(provider: String) {}
+
+        override fun onProviderDisabled(provider: String) {}
+    }
+
+    /** GPS fixes every second, from Android's own location service (no proprietary libraries, D34). */
+    private fun startLocation() {
+        try {
+            context.getSystemService(LocationManager::class.java)
+                .requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, locationListener, Looper.getMainLooper())
+            locating = true
+        } catch (e: Exception) { // no GPS, or the permission was taken back: the ride goes on without
+            Log.w(TAG, "no location", e)
+        }
+    }
+
+    private fun stopLocation() {
+        if (!locating) return
+        locating = false
+        runCatching { context.getSystemService(LocationManager::class.java).removeUpdates(locationListener) }
     }
 
     // ---- Audio in and out ----

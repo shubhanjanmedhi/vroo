@@ -64,7 +64,21 @@ Future<void> bridge(Uint8List tag) async {
 
   await expectDropped(a, b, envelope, 'a duplicate', (s) => s.dropDup);
   await expectDropped(a, b, Uint8List.fromList(envelope)..[0] ^= 0xFF, 'a foreign group tag', (s) => s.dropTag);
+  print(describe(await b.status()));
   print('box probe: all checks passed');
+}
+
+/// One line with every field of [s], the mesh's included.
+String describe(BoxStatus s) {
+  final m = s.mesh;
+  final base = 'status: fw ${s.fwVersion}, up ${s.uptimeS} s, ${s.phones} phones, from phones ${s.rxFromPhones}, '
+      'to phones ${s.txToPhones}, dup ${s.dropDup}, tag ${s.dropTag}';
+  if (m == null) return base;
+  final nbs = [for (final n in m.neighbours) '${n.boxId.toRadixString(16)} ${n.rssi} dBm'].join(', ');
+  return '$base; radio ${m.radio.name}, power ${m.txPowerQdbm}, cap ${m.talkerCap}, ttl ${m.ttl}, '
+      'neighbours ${m.neighbourCount} [$nbs], from boxes ${m.rxFromBoxes}, to boxes ${m.txToBoxes}, '
+      'relayed ${m.relayed}, cap drops ${m.dropCap}, air drops ${m.dropAir}, '
+      'stack free ${m.stackFreeMin} B, heap free ${m.heapFreeMin} B';
 }
 
 /// A sends [datagram]; B must not get it, and B's next status must show [counter] up by one.

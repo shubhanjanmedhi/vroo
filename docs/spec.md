@@ -296,7 +296,7 @@ Tap **Stop ride**. The box keeps running while the bike is on, but carries nothi
 - **U8** Do the boxes survive rain, vibration and heat? Where should the antenna go?
 - **U9** Does joining a box's Wi-Fi from the app need anything an Apple free account doesn't allow (the Hotspot Configuration entitlement)? **Answered 2026-10-27: yes.** On a free account, iPhones join the box's Wi-Fi in Settings (D22).
 - **U10** Does the Bluetooth fallback work at all next to a Bluetooth intercom, and does it hurt the intercom's audio? Another rider app says it doesn't work. With wired earphones it should.
-- **U11** How does the box mesh behave with dozens of boxes? That covers airtime used by the boxes' own chatter, how far voices travel down a long convoy, and the delay across many hops. Answered by simulation first, then with about 10 boards on a bench.
+- **U11** How does the box mesh behave with dozens of boxes? That covers airtime used by the boxes' own chatter, how far voices travel down a long convoy, and the delay across many hops. Answered by simulation first, then with about 10 boards on a bench. **Answered by simulation 2026-12-01** (test-plan §5, "Simulation (Plan C)"): five bunched boxes work; four talkers at once fit only at 1 Mbps, and three at 500 kbps, both by a hair, so FT2 sets the speed and N; the relay rule and the box-to-phone traffic don't scale to big groups yet (todo M1 and M2).
 
 Settled since the first draft: phone-to-phone Bluetooth is no longer the main offline path, because another rider app reports it fails next to a Bluetooth intercom. The box took over that job, and Bluetooth stays as a best-effort fallback (decisions D15, D20).
 

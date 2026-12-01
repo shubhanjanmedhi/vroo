@@ -65,13 +65,34 @@ void main() {
       ('something new', StartResult.failed),
     ]) {
       messenger.setMockMethodCallHandler(methods, (call) async {
-        expect([call.method, call.arguments], ['start', {'notificationText': 'Riding'}]);
+        expect([call.method, call.arguments], ['start', {'notificationText': 'Riding', 'location': false}]);
         return answer;
       });
       expect(await createVrooAudio().start(notificationText: 'Riding'), result, reason: answer);
     }
     messenger.setMockMethodCallHandler(methods, (call) async => throw PlatformException(code: 'error'));
     expect(await createVrooAudio().start(notificationText: 'Riding'), StartResult.failed);
+  });
+
+  test('start passes location to the platform', () async {
+    Object? args;
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      args = call.arguments;
+      return 'started';
+    });
+    await createVrooAudio().start(notificationText: 'Riding', location: true);
+    expect(args, {'notificationText': 'Riding', 'location': true});
+  });
+
+  test('location events are decoded', () async {
+    messenger.setMockStreamHandler(events, MockStreamHandler.inline(onListen: (_, sink) {
+      sink.success({'type': 'location', 'lat': 12.9716, 'lon': 77.5946, 'accuracy': 5});
+      sink.success({'type': 'location', 'lat': 'north'}); // malformed: dropped
+      sink.success({'type': 'location', 'lat': 1, 'lon': 2}); // whole degrees, no accuracy
+    }));
+    final got = (await createVrooAudio().events.take(2).toList()).cast<LocationFix>();
+    expect([got[0].lat, got[0].lon, got[0].accuracyM], [12.9716, 77.5946, 5]);
+    expect([got[1].lat, got[1].lon, got[1].accuracyM], [1.0, 2.0, 0]);
   });
 
   test('restart asks the platform to restart the streams', () async {

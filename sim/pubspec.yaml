@@ -1,0 +1,15 @@
+name: vroo_sim
+description: "Vroo's mesh simulator: runs the box mesh's rules for 5 to 200 boxes over a model of one shared Wi-Fi channel."
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.13.7
+
+dependencies:
+  vroo_protocol:
+    path: ../packages/vroo_protocol
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.6

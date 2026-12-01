@@ -1,0 +1,36 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Vroo box flashing page (docs/hardware.md §5). Run build.sh first, then serve this folder:
+     python3 -m http.server 8000 --directory firmware/flasher
+     and open http://localhost:8000 in Chrome or Edge. Web Serial needs a secure page, and localhost counts as one. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vroo box</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10.4.0/dist/web/install-button.js?module"></script>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.5; }
+    body { margin: 0; padding: 32px 16px; }
+    main { max-width: 36rem; margin: 0 auto; }
+    li { margin-bottom: 0.5rem; }
+    .note { opacity: 0.8; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Vroo box</h1>
+    <p>Load the Vroo software onto a box, from Chrome or Edge on a computer.</p>
+    <ol>
+      <li>Plug the box into this computer with a USB cable that carries data.</li>
+      <li>Click <b>Install</b> and pick the box's port.</li>
+      <li>When it's done, the box opens its setup Wi-Fi. In the app, tap <b>Add my box</b>.</li>
+    </ol>
+    <esp-web-install-button manifest="manifest.json">
+      <span slot="unsupported">This browser can't load the box. Use Chrome or Edge on a computer.</span>
+      <span slot="not-allowed">Open this page from http://localhost, as build.sh says.</span>
+    </esp-web-install-button>
+    <p class="note"><b>Erase:</b> tick it for a new box. Leave it unticked to update a box and keep its settings.</p>
+  </main>
+</body>
+</html>

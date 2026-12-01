@@ -25,6 +25,14 @@ class PeerInfo {
   /// The path of the rider's latest packet to arrive first.
   RidePath? lastPath;
 
+  /// The ttl that packet arrived with: 16 less the boxes that relayed it.
+  int? lastTtl;
+
+  /// From the rider's last heartbeat, while their diagnostics are on and their phone has a fix: where they are, in
+  /// degrees, and the accuracy in metres.
+  double? lat, lon;
+  int? accuracyM;
+
   /// When the rider was last heard through the box, and through the relay (any copy, the first or not).
   int? lastBoxMs, lastInternetMs;
 }

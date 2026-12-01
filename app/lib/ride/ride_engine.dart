@@ -8,6 +8,7 @@ import 'package:vroo_opus/vroo_opus.dart';
 import 'package:vroo_protocol/vroo_protocol.dart';
 
 import '../diag/clock.dart';
+import '../diag/geo.dart';
 import '../diag/ride_log.dart';
 import '../net/box_connection.dart';
 import '../net/group_link.dart';
@@ -39,6 +40,7 @@ class RideState {
     this.voice = const {},
     this.problem,
     this.problemText,
+    this.fix,
   });
 
   final GroupLinkState? link;
@@ -66,6 +68,9 @@ class RideState {
   final Map<int, VoiceStats> voice;
   final RideProblem? problem;
   final String? problemText;
+
+  /// This phone's last GPS fix, with diagnostics on.
+  final Fix? fix;
 }
 
 /// One ride (architecture §4.1): keeps the phone on its box if it has one, carries voice both ways over the box and
@@ -85,6 +90,7 @@ class RideEngine {
     required this.clock,
     required this.log,
     double sensitivityDb = 12,
+    this.diagnostics = false,
     this.newEncoder = OpusEncoder.new,
     this.newDecoder = OpusDecoder.new,
   }) : _gate = VoiceGate(thresholdDb: sensitivityDb);
@@ -103,6 +109,9 @@ class RideEngine {
   final int platform;
   final Clock clock;
   final RideLog log;
+
+  /// The field-test extras are on (DG1–DG3).
+  final bool diagnostics;
   final OpusEncoder Function() newEncoder;
   final OpusDecoder Function() newDecoder;
   final VoiceGate _gate;
@@ -161,13 +170,29 @@ class RideEngine {
     _emit();
   }
 
+  /// Pretend extra talkers (0–4, a field-test knob): they load the links as if more riders were talking. Nothing
+  /// once the ride has stopped.
+  set pretendTalkers(int k) {
+    if (_pipeline == null) return;
+    _link.pretendTalkers = k;
+    log.write('app', {'pretend_talkers': _link.pretendTalkers});
+  }
+
+  /// Sets the speed the rider's box talks to the other boxes at (a field-test knob), during a ride.
+  Future<void> setBoxRadio(BoxRadio r) async {
+    if (_pipeline == null) return;
+    log.write('box', {'radio': r.name});
+    await _link.configureBox(BoxConfig(radio: r));
+  }
+
   Future<StartResult>? _starting;
 
   Future<StartResult> start() => _starting = _start();
 
   Future<StartResult> _start() async {
+    _link.diagnostics = diagnostics;
     _subscriptions.add(audio.events.listen(_onAudioEvent)); // before start, so the first route isn't missed
-    final result = await audio.start(notificationText: 'Riding with $groupName');
+    final result = await audio.start(notificationText: 'Riding with $groupName', location: diagnostics);
     log.write('audio', {'start': result.name});
     if (result != StartResult.started) {
       _problem = result == StartResult.micDenied ? RideProblem.micDenied : RideProblem.audioFailed;
@@ -239,6 +264,8 @@ class RideEngine {
       case AudioFailed(:final message):
         log.write('error', {'audio': message});
         _audioIssue = message;
+      case LocationFix(:final lat, :final lon, :final accuracyM):
+        _link.fix = Fix(lat, lon, accuracyM);
     }
     final onCall = _call != CallState.idle;
     _pipeline?.muted = onCall || _interrupted; // both ways, from the first ring until hang-up (PC2)
@@ -327,9 +354,31 @@ class RideEngine {
         'lost': v.lost,
         'depth': v.depth,
         'rtt': peers[src]?.rttMs ?? '',
+        'ttl': peers[src]?.lastTtl ?? '',
+        'dist': metresTo(_link.fix, peers[src]?.lat, peers[src]?.lon) ?? '',
       });
     }
     log.write('stats', {'peer': 'me', 'tx': pipeline.sentFrames, 'held': pipeline.heldFrames});
+    for (final MapEntry(key: id, value: f) in _link.fillHeard.entries) {
+      log.write('stats', {'peer': 'fill-${id.toRadixString(16)}', 'rx': f.received, 'lost': f.lost});
+    }
+    // While the box is up only: its last status outlives it, and a stale line would mislead a field test.
+    if (_linkState case GroupLinkState(boxUp: true, status: BoxStatus(mesh: final m?))) {
+      String id(int boxId) => (boxId & 0xFFFFFF).toRadixString(16).toUpperCase().padLeft(6, '0'); // as in its name
+      log.write('box', {
+        'nb': m.neighbourCount,
+        'best': m.neighbours.firstOrNull?.rssi ?? '',
+        'radio': m.radio.name,
+        'rx_air': m.rxFromBoxes,
+        'tx_air': m.txToBoxes,
+        'relayed': m.relayed,
+        'cap': m.dropCap,
+        'air': m.dropAir,
+        'stack': m.stackFreeMin,
+        'heap': m.heapFreeMin,
+        'nbs': m.neighbours.map((n) => '${id(n.boxId)}:${n.rssi}').join(';'),
+      });
+    }
   }
 
   void _emit() {
@@ -350,6 +399,7 @@ class RideEngine {
       voice: pipeline?.stats ?? const {},
       problem: _problem,
       problemText: _problemText,
+      fix: _link.fix,
     ));
   }
 }
