@@ -28,6 +28,24 @@ void main() {
     expect(decodeInvite('not a link'), isNull);
   });
 
+  test('an invite can carry the relay server', () {
+    final withRelay = encodeInvite(Invite(secret, 'Sunday ride', relay: 'relay.example.org:47100'));
+    expect(withRelay, '$link&r=relay.example.org%3A47100');
+    final i = decodeInvite(withRelay)!;
+    expect([i.name, i.relay], ['Sunday ride', 'relay.example.org:47100']);
+  });
+
+  test('an invite made before relays still works', () => expect(decodeInvite(link)!.relay, isNull));
+
+  test('a bad relay field is left out, and the invite still works', () {
+    for (final r in ['x' * 256, '', '%E0%A4']) { // too long, empty, not UTF-8
+      final i = decodeInvite('$link&r=$r');
+      expect(i?.name, 'Sunday ride', reason: r);
+      expect(i?.relay, isNull, reason: r);
+    }
+    expect(encodeInvite(Invite(secret, 'Sunday ride', relay: 'x' * 256)), link); // too long to carry
+  });
+
   test('broken percent-escapes are rejected, not thrown', () {
     for (final bad in ['vroo://join?v=%ff', 'vroo://join?v=1&s=%ff', '$link%C3']) {
       expect(decodeInvite(bad), isNull, reason: bad);

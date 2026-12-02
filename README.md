@@ -75,7 +75,8 @@ The full design is in [docs/architecture.md](docs/architecture.md).
 There are no ready-made builds yet. For now, you build it yourself and install it by cable, from a Mac:
 
 - **Phones and box:** [docs/development.md](docs/development.md) has the toolchain, build and flashing steps. With a free Apple account, the iPhone app has to be reinstalled every 7 days.
-- **What to try:** on two phones, start a group on one and join it from the other with its QR code. Then either add a box ([docs/hardware.md](docs/hardware.md)), or run the relay server ([server/README.md](server/README.md)) and type its address on both phones. Tap **Start ride** and talk.
+- **What to try:** on two phones, start a group on one and join it from the other with its QR code. Then either add a box ([docs/hardware.md](docs/hardware.md)), or run the relay server ([server/README.md](server/README.md)) and type its address on the phone that starts the group: it travels in the QR code. Tap **Start ride** and talk.
+- **Giving it to a riding group:** [docs/sharing.md](docs/sharing.md).
 
 ## Honest limits
 
@@ -104,6 +105,7 @@ The detailed list is in [docs/todo.md](docs/todo.md).
 | [docs/hardware.md](docs/hardware.md) | The box: parts, assembly, mounting, flashing |
 | [docs/test-plan.md](docs/test-plan.md) | How it's tested, including on-bike field tests |
 | [docs/development.md](docs/development.md) | Toolchain, build instructions and working rules for developers |
+| [docs/sharing.md](docs/sharing.md) | Giving the app to a riding group, and what to do at the meeting point |
 | [docs/defensive-publication.md](docs/defensive-publication.md) | Every technique in the design, published as prior art so that nobody can patent it |
 
 ## Get involved

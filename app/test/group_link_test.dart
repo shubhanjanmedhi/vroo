@@ -203,6 +203,34 @@ void main() {
         expect(a.link.fillHeard[0x77]?.received, 1);
       }));
 
+  test("in a group of 20, each rider's 1st and every 10th heartbeat is echoed", () => fakeAsync((fa) {
+        final a = harness.phone('A', id: 0xA)..link.start();
+        fa.elapse(const Duration(milliseconds: 500));
+        for (var round = 0; round < 11; round++) {
+          for (var rider = 0x100; rider < 0x100 + 19; rider++) {
+            late Uint8List beat;
+            harness
+                .envelopeFrom(rider, type: PacketType.beat, seq: round, payload: encodeBeat(Beat(
+                    platform: 0, flags: 0, battery: 255, sentAtMs: wallMs(), btNeighbors: const [], name: 'R$rider')))
+                .then((e) => beat = e);
+            fa.flushMicrotasks();
+            a.net.emit(BoxDatagram(boxDataPort, beat));
+          }
+          fa.elapse(const Duration(seconds: 1));
+        }
+        final echoesTo = <int, int>{};
+        for (final (port, d) in a.net.sentToBox) {
+          if (port != boxDataPort) continue;
+          final o = harness.openNow(unwrapEnvelope(d)!.packet, fa);
+          if (o != null && o.header.type == PacketType.echo) {
+            final target = decodeEcho(o.payload)!.target;
+            echoesTo[target] = (echoesTo[target] ?? 0) + 1;
+          }
+        }
+        expect(echoesTo.length, 19);
+        expect(echoesTo.values.toSet(), {2}); // the 1st and the 11th, not the 6th
+      }));
+
   test("each rider's last ttl is kept", () => fakeAsync((fa) {
         final a = harness.phone('A', id: 0xA)..link.start();
         fa.elapse(const Duration(seconds: 1));

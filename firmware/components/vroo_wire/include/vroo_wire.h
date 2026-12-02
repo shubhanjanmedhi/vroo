@@ -27,10 +27,16 @@ bool vw_unwrap(const uint8_t *dgram, size_t len, const uint8_t **group_tag, cons
 // False if the packet is shorter than a header or isn't protocol v1.
 bool vw_parse_header(const uint8_t *packet, size_t len, vw_header_t *out);
 
-typedef struct { uint32_t src, session, seq, t_ms; bool used; } vw_dedupe_slot_t;
+// relayed: this box has relayed the packet, or never will (its talker cap dropped it).
+typedef struct { uint32_t src, session, seq, t_ms; bool used, relayed; } vw_dedupe_slot_t;
 typedef struct { vw_dedupe_slot_t slots[VW_DEDUPE_SLOTS]; } vw_dedupe_t;
 
 void vw_dedupe_init(vw_dedupe_t *d);
+
+// The slot for packet (src, session, seq): the live one if it was seen within the window (*first = false), otherwise
+// a fresh one, not yet relayed (*first = true). now_ms may wrap around.
+vw_dedupe_slot_t *vw_dedupe_note(vw_dedupe_t *d, uint32_t src, uint32_t session, uint32_t seq, uint32_t now_ms,
+                                 bool *first);
 
 // True for the first copy of packet (src, session, seq) within the window. now_ms may wrap around.
 bool vw_dedupe_first(vw_dedupe_t *d, uint32_t src, uint32_t session, uint32_t seq, uint32_t now_ms);
@@ -70,9 +76,12 @@ typedef struct {
 #define VW_FW_VERSION 2
 #define VW_ESPNOW_MAX 250
 #define VW_MAX_NEIGHBOURS 64
-#define VW_BEACON_LISTED 16
+#define VW_BEACON_LISTED 32 // neighbours a beacon lists
+#define VW_BEACON_RELAYS 8  // relays a beacon names
+#define VW_STATUS_LISTED 16 // neighbours a status lists
+#define VW_TWO_HOP_MAX 128  // two-hop boxes a box weighs when it chooses its relays
 #define VW_MAX_TALKERS 8
-#define VW_BOX_STATUS_MAX (62 + 5 * VW_BEACON_LISTED)
+#define VW_BOX_STATUS_MAX (62 + 5 * VW_STATUS_LISTED)
 enum { VW_RADIO_LR250 = 0, VW_RADIO_LR500 = 1, VW_RADIO_1M = 2 };
 #define VW_DEFAULT_RADIO VW_RADIO_LR500 // mirrors Dart's defaultBoxRadio
 #define VW_DEFAULT_CAP 4
@@ -91,14 +100,15 @@ typedef struct {
     bool used;
     uint8_t mac[6];
     int8_t rssi;
-    uint8_t listed_count;
+    uint8_t listed_count, relays_count;
     uint32_t box_id, heard_ms, expiry_ms;
     uint32_t listed[VW_BEACON_LISTED]; // the box IDs its last beacon listed
+    uint32_t relays[VW_BEACON_RELAYS]; // and the relays it named
 } vw_neighbour_t;
 
 typedef struct { bool used; uint32_t src, t_ms; } vw_talker_t;
 
-// All of a box's mesh state, with no allocation (about 47 KB): keep it static.
+// All of a box's mesh state, with no allocation (about 55 KB): keep it static.
 typedef struct vw_mesh {
     uint32_t box_id;
     bool has_tag;
@@ -106,6 +116,9 @@ typedef struct vw_mesh {
     uint8_t cap, ttl;
     vw_dedupe_t dedupe;
     vw_neighbour_t neighbours[VW_MAX_NEIGHBOURS];
+    uint8_t my_relays_count; // the relays this box names, chosen afresh for each beacon
+    uint32_t my_relays[VW_BEACON_RELAYS];
+    struct { uint32_t id; uint8_t listers, need; } two_hop[VW_TWO_HOP_MAX]; // scratch for choosing them
     vw_talker_t talkers[VW_MAX_TALKERS];
     vw_box_status_t counts; // vw_mesh_from_* count rx_from_phones, rx_from_boxes, drop_dup, drop_tag and drop_cap
 } vw_mesh_t;
@@ -120,12 +133,13 @@ void vw_mesh_configure(vw_mesh_t *m, const vw_box_config_t *cfg);
 // ttl lowered to the box's; a voice packet from a fifth talker (VOICE or FILL, while cap others are active) is dropped.
 vw_action_t vw_mesh_from_phone(vw_mesh_t *m, const uint8_t *dgram, size_t len, uint32_t now_ms);
 
-// A frame from another box: a beacon updates its sender's neighbour entry; this group's new packets go to the phones,
-// and are relayed with ttl - 1 by the relay rule.
+// A frame from another box: a beacon updates its sender's neighbour entry, and any frame keeps it live. This group's
+// new packets go to the phones, and are relayed with ttl - 1 when the box they came from named this one (a later copy
+// from such a box is relayed once, if the first wasn't, with to_phones false). Unknown senders aren't relayed.
 vw_action_t vw_mesh_from_air(vw_mesh_t *m, const uint8_t *frame, size_t len, const uint8_t mac[6], int8_t rssi,
                              uint32_t now_ms);
 
-// Writes this box's beacon (groupTag ‖ beacon) and returns its size, or 0 without a tag or room.
+// Chooses this box's relays and writes its beacon (groupTag ‖ beacon), returning its size, or 0 without a tag or room.
 size_t vw_mesh_beacon(vw_mesh_t *m, uint8_t *out, size_t cap, uint32_t now_ms);
 
 // The time to the next beacon, before jitter: vw_scaled_interval_ms of the live neighbours.
@@ -134,9 +148,10 @@ uint32_t vw_mesh_beacon_interval_ms(const vw_mesh_t *m, uint32_t now_ms);
 // count x 100 ms, from 1 s up to 10 s (architecture §5.4).
 uint32_t vw_scaled_interval_ms(uint32_t count);
 
-// Live neighbours: heard within 3 x the interval their last beacon stated, plus 500 ms.
+// Live neighbours: heard (any frame) within 3 x the interval their last beacon stated, plus 500 ms.
 uint8_t vw_mesh_neighbours(const vw_mesh_t *m, uint32_t now_ms);
 
 // Writes BOX_STATUS and returns its size, or 0 without room: 30 bytes when m is NULL (setup mode), else 62 + 5k with
-// the k strongest live neighbours (k up to 16). Every number comes from s; only the neighbours come from m.
+// the k strongest live neighbours (k up to VW_STATUS_LISTED). Every number comes from s; only the neighbours come
+// from m.
 size_t vw_encode_box_status(const vw_box_status_t *s, const vw_mesh_t *m, uint32_t now_ms, uint8_t *out, size_t cap);

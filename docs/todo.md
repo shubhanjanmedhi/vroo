@@ -35,7 +35,7 @@ FT11 (modes and switching) needs the internet voice path, so it moves to M2 with
 
 - [ ] `vroo_protocol`: envelope, packets, encryption, dedupe, relay, bridge and cap rules, with unit tests and test vectors
 - [x] Mesh simulator: 5 to 200 boxes. Check the relay rule, talker cap and timer scaling (U11). First results 2026-12-01 (test-plan §5): five boxes work with three talkers at once; big groups don't yet
-- [ ] **The relay rule doesn't scale (simulation, 2026-12-01).** Down a line, nearly every box relays every packet; in a bunch, a neighbour missed for a few beacons, or a beacon list cut at 16, makes everyone relay. Try sender-chosen relays in the simulator first: each box names in its beacon the fewest neighbours that reach all the boxes two hops away, and only those relay; and no relaying for senders whose beacons aren't heard. Then architecture §4.8 and `vw_mesh`. Before the 10-box bench
+- [x] **The relay rule didn't scale (simulation, 2026-12-01).** Fixed by sender-chosen relays, two for each far box, with any frame keeping a neighbour live ([Plan F](superpowers/plans/2026-12-01-plan-f-mesh-relays.md), D36): bunched groups of 50 no longer collapse, and lines are as before (test-plan §5). A box keeping 64 neighbours names no relays
 - [ ] FT2: set the default radio speed and N. In the simulation, four talkers at once fit only at 1 Mbps, and three at 500 kbps, both by a hair (test-plan §5)
 - [ ] Box firmware v0: hotspot, UDP bridge, ESP-NOW broadcast, groupTag filter, dedupe, relay rule, talker cap, beacon, status, config, lights. Host tests use the shared test vectors
 - [ ] Flashing page for the box (ESP Web Tools)
@@ -68,18 +68,21 @@ FT11 (modes and switching) needs the internet voice path, so it moves to M2 with
 
 ## M2 Group release (v1)
 
-- [ ] Start and join a group: secret, QR (including reading it from a photo), saved group, leave or forget
-- [ ] Onboarding: name, permissions with reasons, Android battery setting, "Add my box", mode choice
+- [ ] Start and join a group: secret, QR (including reading it from a photo), saved group, leave or forget. Leave group, and the relay server in the QR, are in (Plan G)
+- [ ] Onboarding: name, permissions with reasons, Android battery setting, "Add my box", mode choice. A first-ride checklist on the home screen covers the name, the group, a box or relay, and Android's background setting ([Plan G](superpowers/plans/2026-12-02-plan-g-ride-with-friends.md)); the full first-launch flow with every permission explained is still to come
+- [ ] Check Plan G on the desk phones: updating an install that has a saved group and box keeps both; **Allow** on the Android clears the background item; the relay server travels in the QR from one phone to the other; the iPhone joins from a photo of the QR; after the iPhone restarts, Vroo still has its group
 - [ ] Full ride screen and settings: mode, mic sensitivity, diagnostics switch
 - [ ] All spoken messages and tones from spec 7.5, including the rule that silences them for big groups
 - [ ] Bundle box-to-phone packets every 20 ms: in a 10-box bunch that works, box-to-phone Wi-Fi takes 36–51% of the airtime (simulation, 2026-12-01)
-- [ ] Scale echoes with group size: at 100 boxes they're about as many frames as the voice (simulation, 2026-12-01)
+- [x] Scale echoes with group size: at 100 boxes they were about as many frames as the voice (simulation, 2026-12-01). Done in Plan F: every (5 × ⌈riders ÷ 10⌉)th heartbeat
+- [ ] Scale the phones' heartbeat interval, and the time before a rider counts as lost, with group size (architecture §5.4). The app still sends a heartbeat every second, which at 100 riders, passed by every box to its phone, needs about 2 s of airtime a second. The simulator already scales it (Plan F review)
+- [ ] Spread out the first echoes in big groups: every phone echoes every rider's first heartbeat, so 100 riders starting together send about 10,000 echoes in 10 seconds (simulation, Plan F)
 - [ ] Relay server in Dart with the talker cap, deployed to a small UDP host
 - [ ] Internet bridge and local bridge (Bluetooth to box). The heartbeat's "has box" flag must then follow the real box state; today it's always set (Plan A review)
 - [ ] End-to-end encryption checked on all paths. Confirm boxes can't read voice
-- [ ] Keep the group secret and box passwords out of backups: they're in shared_preferences, which Android Auto Backup and iCloud copy. Use the Keychain (this device only) and Android's encrypted storage or a backup rule (Plan A review)
+- [x] Keep the group secret and box passwords out of backups: now in secure storage on the phone (the Keychain, this device only, and Android's encrypted storage), with Android's cloud backups off ([Plan G](superpowers/plans/2026-12-02-plan-g-ride-with-friends.md), D37)
 - [ ] Build and mount 6 boxes (5 plus a spare). Build about 10 boxes for the big-bench test (they can be reused)
-- [ ] Builds and distribution for the group: APK, and TestFlight or cable. Check Google's developer-verification rules for sideloaded APKs first
+- [ ] Builds and distribution for the group: APK, and TestFlight or cable. Check Google's developer-verification rules for sideloaded APKs first. The how-to for the founder is in [sharing.md](sharing.md) (Plan G); the verification check, and a release key of the project's own, are still to do
 - [ ] Field tests FT6 to FT9, FT11 and FT12, the big-bench test, then a full-day group ride
 
 **Done when** the founder's group completes a full riding day, and the spec section 5 targets are met or consciously adjusted.
@@ -92,7 +95,7 @@ FT11 (modes and switching) needs the internet voice path, so it moves to M2 with
 - [ ] Versioning, a changelog, and box firmware binaries
 - [ ] Relay server as a container image, with a deployment guide and the app's **Relay server** setting (D26)
 - [ ] Relay server: a return-address check before anyone runs it for the public. It sends a cookie to each new address and forwards to it only once the cookie comes back, so forged addresses can't use it to send traffic at others (architecture §5.2; Plan E review)
-- [ ] A list of every dependency and its licence, all permissive (D34)
+- [ ] A list of every dependency and its licence, all permissive (D34), with the notices of the native libraries the app bundles on its licence page (only libopus's is there today)
 - [ ] For companies interested in a paid licence: a short technical summary and the test results
 - [ ] Tappable https invite links (needs the project's own web domain)
 - [ ] TCP fallback for networks that block UDP

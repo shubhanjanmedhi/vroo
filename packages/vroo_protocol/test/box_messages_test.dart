@@ -61,22 +61,34 @@ void main() {
     final s = decodeBoxStatus(encodeBoxStatus(meshStatus).sublist(0, 71))!;
     expect([s.mesh, s.boxId], [null, 0x00A1B2C3]);
   });
-  const beacon =
-      BoxBeacon(boxId: 0xA1B2C3, fwVersion: 2, intervalMs: 1100, neighbourCount: 11, listed: [BoxNeighbour(0x0D0E0F, -70)]);
+  const beacon = BoxBeacon(
+      boxId: 0xA1B2C3, fwVersion: 2, intervalMs: 1100, neighbourCount: 11, listed: [BoxNeighbour(0x0D0E0F, -70)],
+      relays: []);
   test('a beacon travels inside the envelope', () {
     final f = encodeBoxBeacon(unhex(tagHex), beacon);
     expect(hex(f.sublist(0, 10)), '${tagHex}0112');
     expect(f[16], 11); // the interval, in tenths of a second
-    expect(f.length, 8 + 11 + 5);
+    expect(f.length, 8 + 11 + 5 + 1);
     final d = decodeBoxBeacon(f)!;
     expect([hex(d.groupTag), d.beacon], [tagHex, beacon]);
   });
+  const naming = BoxBeacon(
+      boxId: 0xA1B2C3, fwVersion: 2, intervalMs: 1000, neighbourCount: 1, listed: [BoxNeighbour(0x0D0E0F, -70)],
+      relays: [0x0D0E0F, 0x0A0B0C]);
+  test('a beacon carries its relays', () {
+    final f = encodeBoxBeacon(unhex(tagHex), naming);
+    expect(f.length, 8 + 11 + 5 + 1 + 8);
+    expect(decodeBoxBeacon(f)!.beacon, naming);
+  });
   test('malformed beacons are refused', () {
     final one = encodeBoxBeacon(unhex(tagHex), beacon);
-    final empty = encodeBoxBeacon(
-        unhex(tagHex), const BoxBeacon(boxId: 1, fwVersion: 2, intervalMs: 1000, neighbourCount: 0, listed: []));
-    expect(decodeBoxBeacon(Uint8List.fromList([...empty, ...List.filled(5 * 17, 0)])..[18] = 17), isNull); // 17 listed
+    final empty = encodeBoxBeacon(unhex(tagHex),
+        const BoxBeacon(boxId: 1, fwVersion: 2, intervalMs: 1000, neighbourCount: 0, listed: [], relays: []));
+    expect(decodeBoxBeacon(Uint8List.fromList([...empty, ...List.filled(5 * 33, 0)])..[18] = 33), isNull); // 33 listed
     expect(decodeBoxBeacon(Uint8List.fromList(one)..[18] = 3), isNull); // 3 listed, room for 1
+    expect(decodeBoxBeacon(Uint8List.fromList([...empty, ...List.filled(4 * 9, 0)])..[19] = 9), isNull); // 9 relays
+    final named = encodeBoxBeacon(unhex(tagHex), naming);
+    expect(decodeBoxBeacon(named.sublist(0, named.length - 4)), isNull); // 2 relays, room for 1
     expect(decodeBoxBeacon(empty.sublist(0, 18)), isNull);
     expect(decodeBoxBeacon(Uint8List.fromList(one)..[9] = 2), isNull); // a packet's type byte
     expect(decodeBoxBeacon(Uint8List.fromList(one)..[16] = 9), isNull); // an interval under 1 s

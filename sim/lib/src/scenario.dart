@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // A simulated ride: a box and a phone at each place, one rider each, over one shared channel (architecture §4.10).
-// Talkers talk without pause (the worst case); every phone sends heartbeats, and echoes the 1st and every 5th
-// heartbeat it hears from each rider; every box beacons. Each box hands every packet it lets through to its phone.
+// Boxes relay by sender-chosen relays (§4.8).
+// Talkers talk without pause (the worst case); every phone sends heartbeats, and echoes the 1st and every
+// echoEvery-th heartbeat it hears from each rider; every box beacons. Each box hands every packet it lets through to its phone.
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -151,7 +152,7 @@ class _Run {
 
   void _beacon(int at) {
     final b = boxes[at].beacon(_nowMs);
-    channel.send(at, Frame.air(Use.beacon, 19 + 5 * b.listed.length, s.radio, b));
+    channel.send(at, Frame.air(Use.beacon, 19 + 5 * b.listed.length + 1 + 4 * b.relays.length, s.radio, b));
     final jittered = (b.intervalMs * 1000 * (0.9 + 0.2 * random.nextDouble())).round();
     events.at(events.now + jittered, () => _beacon(at));
   }
@@ -188,15 +189,18 @@ class _Run {
     final box = boxes[at];
     switch (tx.frame.payload) {
       case _Up(:final packet): // the phone's packet reaches its box, which sends it on with ttl 16
-        if (box.admit(packet, _nowMs)) {
+        if (box.hear(packet, _nowMs, own: true) == Heard.fresh) {
           channel.send(at, Frame.air(_useOf(packet), _bytesOf(packet), s.radio, _Air(packet, originTtl)));
         }
       case _Down(:final packet, :final ttl):
         _phoneHears(at, packet, ttl);
       case _Air(:final packet, :final ttl):
-        if (!box.admit(packet, _nowMs)) return;
-        channel.send(at, Frame.phone(_Down(packet, ttl)));
-        if (box.relays(ttl, boxes[tx.at].boxId, _nowMs)) {
+        final from = boxes[tx.at].boxId;
+        box.heardFrom(from, _nowMs);
+        final heard = box.hear(packet, _nowMs);
+        if (heard == Heard.capped) return;
+        if (heard == Heard.fresh) channel.send(at, Frame.phone(_Down(packet, ttl))); // phones get the first copy only
+        if (box.relay(packet, ttl, from, _nowMs)) {
           channel.send(at, Frame.air(Use.relay, _bytesOf(packet), s.radio, _Air(packet, ttl - 1)));
         }
       case BoxBeacon b:
@@ -215,7 +219,7 @@ class _Run {
       }
     } else if (p.type == PacketType.beat) {
       final heard = _beatsHeard[at][p.src] = (_beatsHeard[at][p.src] ?? 0) + 1;
-      if (heard == 1 || heard % 5 == 0) _phoneSends(at, PacketType.echo);
+      if (heard % echoEvery(s.boxes) == 1) _phoneSends(at, PacketType.echo); // as GroupLink does
     }
   }
 

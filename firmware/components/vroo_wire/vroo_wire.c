@@ -30,24 +30,31 @@ bool vw_parse_header(const uint8_t *packet, size_t len, vw_header_t *out) {
 
 void vw_dedupe_init(vw_dedupe_t *d) { memset(d, 0, sizeof *d); }
 
-bool vw_dedupe_first(vw_dedupe_t *d, uint32_t src, uint32_t session, uint32_t seq, uint32_t now_ms) {
+vw_dedupe_slot_t *vw_dedupe_note(vw_dedupe_t *d, uint32_t src, uint32_t session, uint32_t seq, uint32_t now_ms,
+                                 bool *first) {
     uint32_t start = ((src * 2654435761u) ^ (session * 2246822519u) ^ (seq * 3266489917u)) % VW_DEDUPE_SLOTS;
     vw_dedupe_slot_t *free_slot = NULL, *oldest = NULL;
     for (uint32_t i = 0; i < DEDUPE_PROBES; i++) {
         vw_dedupe_slot_t *s = &d->slots[(start + i) % VW_DEDUPE_SLOTS];
         uint32_t age = now_ms - s->t_ms; // unsigned, so a wrapped clock still gives the right age
         bool live = s->used && age <= VW_DEDUPE_WINDOW_MS;
-        if (live && s->src == src && s->session == session && s->seq == seq) return false;
+        if (live && s->src == src && s->session == session && s->seq == seq) {
+            *first = false;
+            return s;
+        }
         if (!live && !free_slot) free_slot = s;
         if (!oldest || age > (uint32_t)(now_ms - oldest->t_ms)) oldest = s;
     }
     vw_dedupe_slot_t *slot = free_slot ? free_slot : oldest;
-    slot->src = src;
-    slot->session = session;
-    slot->seq = seq;
-    slot->t_ms = now_ms;
-    slot->used = true;
-    return true;
+    *slot = (vw_dedupe_slot_t){.src = src, .session = session, .seq = seq, .t_ms = now_ms, .used = true};
+    *first = true;
+    return slot;
+}
+
+bool vw_dedupe_first(vw_dedupe_t *d, uint32_t src, uint32_t session, uint32_t seq, uint32_t now_ms) {
+    bool first;
+    vw_dedupe_note(d, src, session, seq, now_ms, &first);
+    return first;
 }
 
 bool vw_decode_box_config(const uint8_t *b, size_t len, vw_box_config_t *out) {

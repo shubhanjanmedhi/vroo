@@ -54,7 +54,7 @@ None of the radio or intercom parts can be tested in simulators. You need real d
 | What | Command |
 |---|---|
 | App on a phone | `cd app && flutter run -d <device id>` (`flutter devices` lists the ids) |
-| Android APK | `cd app && flutter build apk --release` |
+| Android APK | `cd app && flutter build apk --release`. For now it's signed with this Mac's debug key, so updates for riders must come from the same Mac ([sharing.md](sharing.md)) |
 | A ride | **Start ride** on the home screen (it replaced Plan A's test screen). Each phone needs a paired intercom or earphones; without one, voice uses the loudspeaker |
 | Firmware | `cd firmware && idf.py set-target <chip> && idf.py build && idf.py -p <port> flash monitor` |
 | Relay server on this Mac | `cd server && dart compile exe bin/vroo_relay.dart -o build/vroo_relay`, then start `build/vroo_relay --port 47100` from Terminal.app (the editor's Local Network permission may be denied, and the relay has to answer phones on the home network) |

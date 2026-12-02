@@ -46,8 +46,10 @@ static const uint8_t *packet(uint8_t type, uint32_t src, uint32_t seq, uint8_t t
     return pkt;
 }
 
-// Builds a beacon from box_id stating `tenths`, listing k neighbours (ids[i], rssi -50 - i). Returns its length.
-static size_t beacon(uint8_t *out, uint32_t box_id, uint8_t tenths, uint8_t k, const uint32_t *ids) {
+// Builds a beacon from box_id stating `tenths`, listing k neighbours (ids[i], rssi -50 - i) and naming r relays.
+// Returns its length.
+static size_t beacon(uint8_t *out, uint32_t box_id, uint8_t tenths, uint8_t k, const uint32_t *ids, uint8_t r,
+                     const uint32_t *relays) {
     memcpy(out, VEC_GROUP_TAG, 8);
     out[8] = 1;
     out[9] = VW_BOX_BEACON;
@@ -61,19 +63,41 @@ static size_t beacon(uint8_t *out, uint32_t box_id, uint8_t tenths, uint8_t k, c
         put32(out + 19 + 5 * i, ids[i]);
         out[19 + 5 * i + 4] = (uint8_t)(-50 - i);
     }
-    return 19 + 5u * k;
+    size_t at = 19 + 5u * k;
+    out[at] = r;
+    for (uint8_t i = 0; i < r; i++) put32(out + at + 1 + 4 * i, relays[i]);
+    return at + 1 + 4u * r;
 }
 
 static vw_result_t hear_beacon(const uint8_t mac[6], uint32_t box_id, int8_t rssi, uint8_t k, const uint32_t *ids,
-                               uint32_t now) {
+                               uint8_t r, const uint32_t *relays, uint32_t now) {
     uint8_t b[VW_ESPNOW_MAX];
-    return vw_mesh_from_air(&m, b, beacon(b, box_id, 10, k, ids), mac, rssi, now).result;
+    return vw_mesh_from_air(&m, b, beacon(b, box_id, 10, k, ids, r, relays), mac, rssi, now).result;
 }
 
 static int talkers(uint32_t now) {
     int n = 0;
     for (int i = 0; i < VW_MAX_TALKERS; i++) n += m.talkers[i].used && now - m.talkers[i].t_ms <= 1000;
     return n;
+}
+
+// The relays this box names in its next beacon, which lists k neighbours: whether [id] is among them, and how many.
+static uint8_t named_count(uint32_t now) {
+    uint8_t out[VW_ESPNOW_MAX];
+    size_t n = vw_mesh_beacon(&m, out, sizeof out, now);
+    assert(n > 0);
+    return out[19 + 5 * out[18]];
+}
+
+static bool names(uint32_t id, uint32_t now) {
+    uint8_t out[VW_ESPNOW_MAX];
+    vw_mesh_beacon(&m, out, sizeof out, now);
+    size_t at = 19 + 5u * out[18];
+    for (uint8_t i = 0; i < out[at]; i++) {
+        const uint8_t *p = out + at + 1 + 4 * i;
+        if (((uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]) == id) return true;
+    }
+    return false;
 }
 
 static void mesh_tests(void) {
@@ -114,31 +138,58 @@ static void mesh_tests(void) {
     assert(a.result == VW_BEACON_SEEN && !a.to_phones && !a.to_air && vw_mesh_neighbours(&m, 0) == 1);
     assert(m.counts.rx_from_boxes == 0); // beacons aside
 
+    // VEC_BEACON_RELAYS decodes into a neighbour that names two relays
+    fresh(SELF);
+    assert(vw_mesh_from_air(&m, VEC_BEACON_RELAYS, sizeof VEC_BEACON_RELAYS, MAC_A, -60, 0).result == VW_BEACON_SEEN);
+    assert(m.neighbours[0].relays_count == 2 && m.neighbours[0].relays[0] == 0x0D0E0F &&
+           m.neighbours[0].relays[1] == 0x0A0B0C);
+
     // a bunched group: nobody relays
     fresh(SELF);
-    uint32_t lists_b[] = {BOX_B, SELF}, lists_a[] = {BOX_A, SELF}, lists_self[] = {SELF};
-    hear_beacon(MAC_A, BOX_A, -60, 2, lists_b, 0);
-    hear_beacon(MAC_B, BOX_B, -60, 2, lists_a, 0);
+    uint32_t lists_b[] = {BOX_B, SELF}, lists_a[] = {BOX_A, SELF}, lists_self[] = {SELF}, me[] = {SELF};
+    hear_beacon(MAC_A, BOX_A, -60, 2, lists_b, 0, NULL, 0);
+    hear_beacon(MAC_B, BOX_B, -60, 2, lists_a, 0, NULL, 0);
     a = vw_mesh_from_air(&m, packet(2, 7, 1, 16), sizeof pkt, MAC_A, -60, 10);
     assert(a.result == VW_SEND && a.to_phones && !a.to_air && m.counts.rx_from_boxes == 1);
+    assert(named_count(10) == 0); // nobody is two hops away
 
-    // down a line: the middle box relays
+    // down a line: the middle box relays, because the sender named it (only a sender that named this box gets a relay)
     fresh(SELF);
-    hear_beacon(MAC_A, BOX_A, -60, 1, lists_self, 0);
-    hear_beacon(MAC_C, BOX_C, -60, 1, lists_self, 0);
+    hear_beacon(MAC_A, BOX_A, -60, 1, lists_self, 1, me, 0);
+    hear_beacon(MAC_C, BOX_C, -60, 1, lists_self, 0, NULL, 0);
     a = vw_mesh_from_air(&m, packet(2, 7, 1, 16), sizeof pkt, MAC_A, -60, 10);
     assert(a.result == VW_SEND && a.to_phones && a.to_air && a.ttl == 15);
+    a = vw_mesh_from_air(&m, packet(2, 8, 1, 16), sizeof pkt, MAC_C, -60, 10); // C named nobody
+    assert(a.result == VW_SEND && a.to_phones && !a.to_air);
 
-    // a sender whose beacon has not been heard is relayed for
+    // an unknown sender isn't relayed
     a = vw_mesh_from_air(&m, packet(2, 7, 2, 16), sizeof pkt, MAC_B, -60, 10);
-    assert(a.to_phones && a.to_air && a.ttl == 15);
+    assert(a.result == VW_SEND && a.to_phones && !a.to_air);
 
     // ttl 1 is never relayed
-    a = vw_mesh_from_air(&m, packet(2, 7, 3, 1), sizeof pkt, MAC_B, -60, 10);
+    a = vw_mesh_from_air(&m, packet(2, 7, 3, 1), sizeof pkt, MAC_A, -60, 10);
     assert(a.result == VW_SEND && a.to_phones && !a.to_air);
+
+    // a later copy from a box that named this one is relayed once, and phones get one copy
+    fresh(SELF);
+    hear_beacon(MAC_A, BOX_A, -60, 1, lists_self, 0, NULL, 0);
+    hear_beacon(MAC_B, BOX_B, -60, 1, lists_self, 1, me, 0);
+    a = vw_mesh_from_air(&m, packet(2, 7, 1, 16), sizeof pkt, MAC_A, -60, 10);
+    assert(a.result == VW_SEND && a.to_phones && !a.to_air);
+    a = vw_mesh_from_air(&m, packet(2, 7, 1, 15), sizeof pkt, MAC_B, -60, 11);
+    assert(a.result == VW_SEND && !a.to_phones && a.to_air && a.ttl == 14 && m.counts.drop_dup == 0);
+    assert(vw_mesh_from_air(&m, packet(2, 7, 1, 15), sizeof pkt, MAC_B, -60, 12).result == VW_DROP_DUP);
+    // ... but never a packet the talker cap dropped
+    fresh(SELF);
+    hear_beacon(MAC_A, BOX_A, -60, 1, lists_self, 0, NULL, 0);
+    hear_beacon(MAC_B, BOX_B, -60, 1, lists_self, 1, me, 0);
+    for (uint32_t src = 1; src <= 4; src++) vw_mesh_from_phone(&m, packet(2, src, 1, 16), sizeof pkt, 20);
+    assert(vw_mesh_from_air(&m, packet(2, 9, 1, 16), sizeof pkt, MAC_A, -60, 20).result == VW_DROP_CAP);
+    assert(vw_mesh_from_air(&m, packet(2, 9, 1, 15), sizeof pkt, MAC_B, -60, 21).result == VW_DROP_DUP);
 
     // a packet heard back from another box is dropped as a duplicate
     fresh(SELF);
+    hear_beacon(MAC_A, BOX_A, -60, 1, lists_self, 1, me, 0);
     assert(vw_mesh_from_phone(&m, packet(2, 7, 9, 16), sizeof pkt, 0).result == VW_SEND);
     assert(vw_mesh_from_air(&m, packet(2, 7, 9, 15), sizeof pkt, MAC_A, -60, 5).result == VW_DROP_DUP);
 
@@ -155,47 +206,121 @@ static void mesh_tests(void) {
 
     // a neighbour that stops beaconing expires
     fresh(SELF);
-    hear_beacon(MAC_A, BOX_A, -60, 0, NULL, 1000);
+    hear_beacon(MAC_A, BOX_A, -60, 0, NULL, 0, NULL, 1000);
     assert(vw_mesh_neighbours(&m, 1000 + 3500) == 1 && vw_mesh_neighbours(&m, 1000 + 3501) == 0);
 
-    // a beacon whose counts overrun the frame is ignored
+    // packets keep a neighbour live, and silence still ends it
+    fresh(SELF);
+    hear_beacon(MAC_A, BOX_A, -60, 0, NULL, 0, NULL, 0);
+    for (uint32_t t = 1000; t <= 10000; t += 1000) vw_mesh_from_air(&m, packet(3, 7, t, 16), sizeof pkt, MAC_A, -60, t);
+    assert(vw_mesh_neighbours(&m, 13500) == 1 && vw_mesh_neighbours(&m, 13501) == 0);
+    vw_mesh_from_air(&m, packet(3, 7, 20000, 16), sizeof pkt, MAC_A, -60, 20000); // expired: a packet doesn't revive it
+    vw_mesh_from_air(&m, packet(3, 8, 1, 16), sizeof pkt, MAC_C, -60, 20000);      // nor makes one from an unknown MAC
+    assert(vw_mesh_neighbours(&m, 20000) == 0);
+
+    // beacons that overrun are ignored, with relays too
     fresh(SELF);
     uint8_t bad[VW_ESPNOW_MAX];
-    uint32_t ids[17] = {0};
-    size_t n = beacon(bad, BOX_A, 10, 17, ids);
+    uint32_t ids[VW_BEACON_LISTED + 1] = {0}, many[VW_BEACON_RELAYS + 1] = {0};
+    size_t n = beacon(bad, BOX_A, 10, VW_BEACON_LISTED + 1, ids, 0, NULL); // 33 listed
     assert(vw_mesh_from_air(&m, bad, n, MAC_A, -60, 0).result == VW_DROP_TAG);
-    n = beacon(bad, BOX_A, 10, 1, ids);
-    bad[18] = 3;
+    n = beacon(bad, BOX_A, 10, 1, ids, 0, NULL);
+    bad[18] = 3; // 3 listed, room for 1
     assert(vw_mesh_from_air(&m, bad, n, MAC_A, -60, 0).result == VW_DROP_TAG);
+    n = beacon(bad, BOX_A, 10, 0, NULL, VW_BEACON_RELAYS + 1, many); // 9 relays
+    assert(vw_mesh_from_air(&m, bad, n, MAC_A, -60, 0).result == VW_DROP_TAG);
+    n = beacon(bad, BOX_A, 10, 0, NULL, 2, many);
+    assert(vw_mesh_from_air(&m, bad, n - 4, MAC_A, -60, 0).result == VW_DROP_TAG); // 2 relays, room for 1
     assert(vw_mesh_from_air(&m, VEC_BEACON, 12, MAC_A, -60, 0).result == VW_DROP_TAG);
-    n = beacon(bad, BOX_A, 9, 0, ids); // an interval under 1 s
+    n = beacon(bad, BOX_A, 9, 0, NULL, 0, NULL); // an interval under 1 s
+    assert(vw_mesh_from_air(&m, bad, n, MAC_A, -60, 0).result == VW_DROP_TAG);
+    n = beacon(bad, BOX_A, 10, 0, NULL, 1, me);
+    bad[0] ^= 0xFF; // another group's beacon naming this box
     assert(vw_mesh_from_air(&m, bad, n, MAC_A, -60, 0).result == VW_DROP_TAG);
     assert(vw_mesh_neighbours(&m, 0) == 0);
 
-    // the beacon lists the 16 strongest and states its interval
+    // the beacon lists the 32 strongest and states its interval
     fresh(SELF);
-    for (uint8_t i = 0; i < 20; i++) {
+    for (uint8_t i = 0; i < 40; i++) {
         uint8_t mac[6] = {2, 0, 0, 0, 1, i};
-        hear_beacon(mac, 0x1000u + i, (int8_t)(-59 + i), 0, NULL, 0); // heard weakest first
+        hear_beacon(mac, 0x1000u + i, (int8_t)(-79 + i), 0, NULL, 0, NULL, 0); // heard weakest first
     }
     uint8_t out[VW_ESPNOW_MAX];
     n = vw_mesh_beacon(&m, out, sizeof out, 0);
-    assert(n == 99 && out[16] == 20 && out[17] == 20 && out[18] == 16);
-    assert((int8_t)out[19 + 4] == -40 && (int8_t)out[19 + 5 * 15 + 4] == -55);
-    assert(vw_mesh_beacon_interval_ms(&m, 0) == 2000);
+    assert(n == 19 + 5 * 32 + 1 && out[16] == 40 && out[17] == 40 && out[18] == 32 && out[n - 1] == 0);
+    assert((int8_t)out[19 + 4] == -40 && (int8_t)out[19 + 5 * 31 + 4] == -71);
+    assert(vw_mesh_beacon_interval_ms(&m, 0) == 4000);
+    // a box whose one neighbour lists nobody sends VEC_BEACON exactly
     fresh(0x00A1B2C3);
-    hear_beacon(MAC_A, 0x0D0E0F, -70, 0, NULL, 0);
+    hear_beacon(MAC_A, 0x0D0E0F, -70, 0, NULL, 0, NULL, 0);
     assert(vw_mesh_beacon(&m, out, sizeof out, 0) == sizeof VEC_BEACON && memcmp(out, VEC_BEACON, sizeof VEC_BEACON) == 0);
-    assert(vw_mesh_beacon(&m, out, 23, 0) == 0); // no room
+    assert(vw_mesh_beacon(&m, out, sizeof VEC_BEACON - 1, 0) == 0); // no room
     vw_box_config_t none;
     memset(&none, 0, sizeof none);
     vw_mesh_init(&m, SELF, &none);
     assert(vw_mesh_beacon(&m, out, sizeof out, 0) == 0); // no tag yet
     assert(vw_scaled_interval_ms(0) == 1000 && vw_scaled_interval_ms(25) == 2500 && vw_scaled_interval_ms(500) == 10000);
 
+    // the beacon names the relays this box chose (Dart: down a line with one place either side, both are named)
+    fresh(5);
+    const uint32_t l4[] = {3, 5}, l6[] = {5, 7};
+    hear_beacon(MAC_A, 4, -60, 2, l4, 0, NULL, 0);
+    hear_beacon(MAC_B, 6, -60, 2, l6, 0, NULL, 0);
+    assert(named_count(0) == 2 && names(4, 0) && names(6, 0));
+
+    // Dart: down a line with two places either side, all four neighbours are named
+    fresh(10);
+    const uint32_t l8[] = {6, 7, 9, 10}, l9[] = {7, 8, 10, 11}, l11[] = {9, 10, 12, 13}, l12[] = {10, 11, 13, 14};
+    hear_beacon(MAC_A, 8, -60, 4, l8, 0, NULL, 0);
+    hear_beacon(MAC_B, 9, -60, 4, l9, 0, NULL, 0);
+    hear_beacon(MAC_C, 11, -60, 4, l11, 0, NULL, 0);
+    uint8_t mac_d[6] = {2, 0, 0, 0, 0, 0xD};
+    hear_beacon(mac_d, 12, -60, 4, l12, 0, NULL, 0);
+    assert(named_count(0) == 4 && names(8, 0) && names(9, 0) && names(11, 0) && names(12, 0));
+
+    // Dart: a far box listed by three neighbours gets two of them (the two strongest)
+    fresh(SELF);
+    const uint32_t far[] = {SELF, 9};
+    hear_beacon(MAC_A, 1, -50, 2, far, 0, NULL, 0);
+    hear_beacon(MAC_B, 2, -60, 2, far, 0, NULL, 0);
+    hear_beacon(MAC_C, 3, -70, 2, far, 0, NULL, 0);
+    assert(named_count(0) == 2 && names(1, 0) && names(2, 0));
+
+    // Dart: at most 8 relays are named (the lower box IDs on a tie)
+    fresh(SELF);
+    for (uint8_t i = 1; i <= 12; i++) {
+        uint8_t mac[6] = {2, 0, 0, 0, 2, i};
+        const uint32_t own[] = {SELF, 100u + i};
+        hear_beacon(mac, i, -60, 2, own, 0, NULL, 0);
+    }
+    assert(named_count(0) == 8 && names(1, 0) && names(8, 0) && !names(9, 0));
+
+    // a bunch of 40 relays nothing (Dart: a bunch names no relays, however big)
+    fresh(SELF);
+    for (uint32_t i = 0; i < 40; i++) {
+        uint8_t mac[6] = {2, 0, 0, 0, 3, (uint8_t)i};
+        uint32_t list[32];
+        for (uint32_t j = 0; j < 32; j++) {
+            uint32_t other = (i + 1 + j) % 41; // the other 40 boxes, this one (40) among them
+            list[j] = other == 40 ? SELF : 0x2000u + other;
+        }
+        hear_beacon(mac, 0x2000u + i, -60, 32, list, 0, NULL, 0);
+    }
+    a = vw_mesh_from_air(&m, packet(2, 7, 1, 16), sizeof pkt, (const uint8_t[]){2, 0, 0, 0, 3, 0}, -60, 10);
+    assert(a.result == VW_SEND && a.to_phones && !a.to_air && named_count(10) == 0);
+
+    // a box whose neighbour table is full names nobody (Dart: a box keeping 64 neighbours names nobody)
+    fresh(SELF);
+    for (uint32_t i = 0; i < 70; i++) { // 70 boxes, heard 1 ms apart: the first 6 are forgotten, yet still listed
+        uint8_t mac[6] = {2, 0, 0, 0, 4, (uint8_t)i};
+        const uint32_t list[] = {SELF, 0x3000u + (i + 1) % 70};
+        hear_beacon(mac, 0x3000u + i, -60, 2, list, 0, NULL, i);
+    }
+    assert(vw_mesh_neighbours(&m, 70) == VW_MAX_NEIGHBOURS && named_count(70) == 0);
+
     // a new group tag clears neighbours and talkers
     fresh(SELF);
-    hear_beacon(MAC_A, BOX_A, -60, 0, NULL, 0);
+    hear_beacon(MAC_A, BOX_A, -60, 0, NULL, 0, NULL, 0);
     vw_mesh_from_phone(&m, packet(2, 7, 1, 16), sizeof pkt, 0);
     vw_box_config_t same = tag_config(VEC_GROUP_TAG[0]);
     vw_mesh_configure(&m, &same);
@@ -218,8 +343,8 @@ static void mesh_tests(void) {
 
     // a firmware-2 status carries the mesh and its neighbours
     fresh(0x00A1B2C3);
-    hear_beacon(MAC_A, 0x0D0E0F, -61, 0, NULL, 0);
-    hear_beacon(MAC_B, 0x0A0B0C, -75, 0, NULL, 0);
+    hear_beacon(MAC_A, 0x0D0E0F, -61, 0, NULL, 0, NULL, 0);
+    hear_beacon(MAC_B, 0x0A0B0C, -75, 0, NULL, 0, NULL, 0);
     vw_box_status_t s = {.box_id = 0x00A1B2C3, .fw_version = 2, .uptime_s = 3600, .phones = 2, .rx_from_phones = 100,
                          .tx_to_phones = 90, .drop_dup = 3, .drop_tag = 1, .rx_from_boxes = 500, .tx_to_boxes = 120,
                          .relayed = 20, .drop_cap = 2, .drop_air = 1, .radio = VW_RADIO_LR500, .tx_power = 80,

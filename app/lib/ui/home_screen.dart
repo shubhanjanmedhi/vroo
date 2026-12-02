@@ -14,6 +14,7 @@ import '../net/group_link.dart';
 import '../net/relay_address.dart';
 import '../rider_store.dart';
 import 'box_setup_screen.dart';
+import 'first_ride_card.dart';
 import 'group_screen.dart';
 import 'ride_screen.dart';
 
@@ -27,30 +28,60 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _name = TextEditingController(), _relay = TextEditingController();
   SavedBox? _box;
   Invite? _group;
   BoxMode _mode = BoxMode.boxAndData;
   bool _diagnostics = false;
+  bool _backgroundAllowed = true; // until Android says otherwise
+  bool _loaded = false; // the checklist waits for what's saved, so it never flashes up on a set-up phone
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _checkBackground();
     final store = RiderStore();
-    store.name().then((n) => _name.text = n);
-    store.relayServer().then((r) => setState(() => _relay.text = r));
     store.boxMode().then((m) => setState(() => _mode = m));
     store.diagnostics().then((on) => setState(() => _diagnostics = on));
     _reload();
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Back from the battery settings (or anywhere else): check again.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkBackground();
+  }
+
+  /// On Android, whether Vroo may run in the background: battery optimization off for it.
+  Future<void> _checkBackground() async {
+    if (!Platform.isAndroid) return;
+    final allowed = await Permission.ignoreBatteryOptimizations.isGranted;
+    if (mounted) setState(() => _backgroundAllowed = allowed);
+  }
+
+  Future<void> _allowBackground() async {
+    await Permission.ignoreBatteryOptimizations.request();
+    await _checkBackground();
+  }
+
   Future<void> _reload() async {
-    final box = await BoxStore().load(), group = await GroupStore().load();
+    final name = await RiderStore().name(), box = await BoxStore().load(), group = await GroupStore().load();
+    final relay = await RiderStore().relayServer();
     if (!mounted) return;
     setState(() {
+      _name.text = name;
       _box = box;
       _group = group;
+      _relay.text = relay; // joining a group may have set it
+      _loaded = true;
     });
   }
 
@@ -89,6 +120,24 @@ class _HomeScreenState extends State<HomeScreen> {
     await _reload();
   }
 
+  /// Forgets the group on this phone, after asking (spec GR6).
+  Future<void> _leave(Invite group) async {
+    final name = group.name.trim().isEmpty ? 'this group' : group.name;
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        content: Text("Leave $name? You'll need its QR code to join again."),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Leave')),
+        ],
+      ),
+    );
+    if (leave != true) return;
+    await GroupStore().clear();
+    await _reload();
+  }
+
   Future<void> _startRide() async {
     final box = _box, group = _group, name = _name.text.trim();
     if (name.isEmpty || group == null) {
@@ -122,10 +171,22 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ]),
       body: ListView(padding: const EdgeInsets.all(16), children: [
+        if (_loaded)
+          FirstRideCard(
+            hasName: _name.text.trim().isNotEmpty,
+            hasGroup: group != null,
+            hasPath: box != null || parseRelayAddress(_relay.text) != null,
+            android: Platform.isAndroid,
+            backgroundAllowed: _backgroundAllowed,
+            onAllowBackground: _allowBackground,
+          ),
         TextField(
           controller: _name,
           decoration: const InputDecoration(labelText: 'Your name'),
-          onChanged: RiderStore().saveName,
+          onChanged: (name) {
+            setState(() {}); // the checklist
+            RiderStore().saveName(name);
+          },
         ),
         _Section('My box', box == null ? 'No box yet.' : 'Box ${box.ssid}', [
           FilledButton(onPressed: () => _open(BoxSetupScreen(net: widget.net, group: group)), child: const Text('Set up a box')),
@@ -156,11 +217,13 @@ class _HomeScreenState extends State<HomeScreen> {
         _Section('Group', group == null ? 'No group yet.' : 'Group ${group.name}', [
           FilledButton(onPressed: () => _open(GroupScreen(net: widget.net, mode: GroupMode.start)), child: const Text('Start group')),
           OutlinedButton(onPressed: () => _open(GroupScreen(net: widget.net, mode: GroupMode.join)), child: const Text('Join group')),
-          if (group != null)
+          if (group != null) ...[
             TextButton(
               onPressed: () => _open(GroupScreen(net: widget.net, mode: GroupMode.show, group: group)),
               child: const Text('Show its QR code'),
             ),
+            TextButton(onPressed: () => _leave(group), child: const Text('Leave group')),
+          ],
         ]),
         const SizedBox(height: 24),
         TextField(

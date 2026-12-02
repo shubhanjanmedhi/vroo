@@ -6,7 +6,11 @@
          Android 12, for joining the box, so this lifts that limit. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:remove="android:maxSdkVersion" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- The first-ride checklist asks to run in the background: battery optimization off for Vroo. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- No cloud backups: the group secret and box passwords stay on the phone (spec PS5, Plan G). -->
     <application
+        android:allowBackup="false"
         android:label="Vroo"
         android:name=".VrooApplication"
         android:icon="@mipmap/ic_launcher">

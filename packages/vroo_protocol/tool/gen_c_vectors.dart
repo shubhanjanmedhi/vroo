@@ -33,10 +33,15 @@ void main(List<String> args) {
             txPowerQdbm: 80, talkerCap: 4, ttl: 16, stackFreeMin: 1200, heapFreeMin: 90000, neighbourCount: 2,
             neighbours: [BoxNeighbour(0x0D0E0F, -61), BoxNeighbour(0x0A0B0C, -75)]))),
     // What a real box with one neighbour sends, so the C mesh can be checked byte for byte.
+    // A box whose one neighbour lists nobody: no box two hops away, so it names no relays.
     'VEC_BEACON': encodeBoxBeacon(tag, const BoxBeacon(
-        boxId: 0xA1B2C3, fwVersion: 2, intervalMs: 1000, neighbourCount: 1, listed: [BoxNeighbour(0x0D0E0F, -70)])),
+        boxId: 0xA1B2C3, fwVersion: 2, intervalMs: 1000, neighbourCount: 1, listed: [BoxNeighbour(0x0D0E0F, -70)],
+        relays: [])),
     'VEC_BEACON_EMPTY': encodeBoxBeacon(tag, const BoxBeacon(
-        boxId: 0xA1B2C3, fwVersion: 2, intervalMs: 1000, neighbourCount: 0, listed: [])),
+        boxId: 0xA1B2C3, fwVersion: 2, intervalMs: 1000, neighbourCount: 0, listed: [], relays: [])),
+    'VEC_BEACON_RELAYS': encodeBoxBeacon(tag, const BoxBeacon(
+        boxId: 0xA1B2C3, fwVersion: 2, intervalMs: 1000, neighbourCount: 1, listed: [BoxNeighbour(0x0D0E0F, -70)],
+        relays: [0x0D0E0F, 0x0A0B0C])),
   };
   final out = StringBuffer()
     ..writeln('// SPDX-License-Identifier: GPL-3.0-or-later')

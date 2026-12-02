@@ -74,7 +74,7 @@ Each technique is described with example parameters. "Variations" lists other wa
 - **What a box is:** each vehicle may carry a small radio device (for example an ESP32-class microcontroller). It runs a password-protected Wi-Fi access point for its own rider's phones (for example up to 4), and a long-range broadcast radio to other boxes (for example ESP-NOW in Espressif's 802.11 long-range mode at 250 or 500 kbps).
 - **No keys:** boxes never hold the content key. They route on a plain group tag that's derived one way from the group secret (for example the first 8 bytes of HKDF-SHA256(secret, "vroo/v1/tag")), and on the packet's plain header.
 - **Forwarding:** a box delivers same-group packets to its own phones, drops duplicates, and rebroadcasts with the hop count reduced by one.
-- **Relay suppression:** a box rebroadcasts a packet only if it has a neighbouring box that the box it heard the packet from doesn't have. Neighbour lists come from periodic plain beacons. In a bunched group only the originating box transmits, and down a strung-out line each box transmits once.
+- **Relay suppression:** a box rebroadcasts only for senders that named it as a relay in their plain beacons (§4.6), so in a bunched group only the originating box transmits.
 - **Channel choice:** the radio channel is derived from the group tag (for example 1, 6 or 11), which spreads nearby groups across channels.
 - **Setup:** a new box opens an open setup network (for example "Vroo-setup-XXXXXX"). The rider's phone joins it and sends a configuration message (a new Wi-Fi password, the group tag and the channel). The box saves it and restarts on its private network. A long button press returns it to setup mode.
 - **Joining a new group** only updates the box's group tag over the private network.
@@ -85,6 +85,7 @@ Each technique is described with example parameters. "Variations" lists other wa
   - boxes powered by the vehicle's USB or a battery
   - boxes worn by a person
   - the phone linked to the box over USB or Bluetooth instead of Wi-Fi
+  - relay suppression by neighbour difference instead of naming: a box rebroadcasts a packet only if it has a neighbouring box that the box it heard the packet from doesn't list in its beacon
 
 ### 4.4 Path policy that protects the headset link
 
@@ -110,6 +111,12 @@ Each technique is described with example parameters. "Variations" lists other wa
   - If N are active, the phone doesn't send. It plays a short busy tone to its wearer instead, and starts sending as soon as a slot frees.
 - **Hard cap:** relay boxes and the server enforce the same cap. They admit voice from at most N distinct senders active within the last second, which covers simultaneous starts.
 - **Scaling the chatter:** heartbeat and beacon intervals grow with group size, for example 1 s up to 10 members, then members ÷ 10 seconds, at most 10 s. Loss detection scales with them (4 intervals). Per-member spoken alerts are suppressed above a group size (for example 10). The hop limit rises for long convoys (for example 16).
+- **Sender-chosen relays among boxes that can't read the packets:** each relay box beacons its neighbours (up to a limit, for example the 32 strongest) and names, in the same beacon, which neighbours should relay for it.
+  - It chooses them from its neighbours' beacons. First, every neighbour that is the only one to reach some box two hops away. Then, again and again, the neighbour reaching the most two-hop boxes still in need. Each two-hop box needs two relays where two neighbours reach it, so one missed copy doesn't end a chain. There's a limit, for example 8, with signal strength and then box ID breaking ties.
+  - A box relays a packet only if the box it heard it from named it, and only once. It relays a later copy from a box that named it if it didn't relay the first copy. It never relays for a sender whose beacon it hasn't heard.
+  - In a bunched group nobody is two hops away, so nobody relays. A box whose neighbour table is full (for example 64 entries) names nobody, since it can't tell a box it has forgotten from one two hops away. Down a line, relaying continues hop by hop.
+  - Any frame from a neighbour, not only its beacon, keeps it in the neighbour table, so a busy channel doesn't make boxes forget the neighbours they're hearing.
+  - Relay decisions read only the plain routing header and the beacons, never the encrypted payload.
 
 ### 4.7 Call-preserving audio session
 

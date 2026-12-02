@@ -250,9 +250,12 @@ The board gets chosen in M1 (see hardware.md). It must be an ESP32 chip with Esp
     - long-range 250 kbps (furthest)
     - long-range 500 kbps: **the default until FT1 and FT2.** Four talkers at 250 kbps would need about 98% of the channel before any relaying: about 4.9 ms per 83-byte voice frame, including contention, 200 times a second
     - 1 Mbps (most capacity)
-- **Relay rule:** a box rebroadcasts a new packet (ttl above 1, sent on with ttl minus 1) only if it has a neighbour box that the box it heard the packet from doesn't have. Neighbour lists come from box beacons.
-  - In a bunched group, only the sender transmits, while every box's neighbour list is complete. The simulation shows big or busy groups breaking this (test-plan §5; todo M1).
-  - Down a strung-out line, each box passes the packet on once. Where boxes hear two places either side, nearly every box does.
+- **Relay rule (sender-chosen relays, D36):** each box names, in its beacon, the neighbours that relay for it, and a box relays only for a sender that named it.
+  - **Choosing:** the boxes two hops away are the ones its live neighbours' beacons list, less its neighbours and itself. Each needs a relay for every neighbour that lists it, up to two. The box names, first, every neighbour that alone lists some two-hop box, then, again and again, the neighbour listing the most boxes still in need, at most 8 in all. Wherever there's a choice, the stronger signal goes first, then the lower box ID. It chooses afresh for each beacon.
+  - **Relaying:** a packet (ttl above 1, sent on with ttl minus 1) is relayed only if the box it was heard from is a live neighbour whose last beacon named this box. Unknown senders aren't relayed. A packet first heard from a box that didn't name this one is relayed when a later copy comes from one that did, once only. Phones get only the first copy.
+  - **A full table:** a box keeps 64 neighbours. A box keeping 64 names no relays: some boxes it hears may be ones it has forgotten, which it would take for boxes two hops away. In a group that dense, everyone hears everyone anyway.
+  - **Why:** in a bunched group nobody is two hops away, so nobody relays, at any size the box tables hold, and above that no box names any. Down a line, two relays for each far box keep one missed copy from ending the chain. The rule this replaced relayed whenever a box had a neighbour the sender's beacon didn't list. Missed beacons and lists cut at 16 then made every box relay, and big groups collapsed in the simulation (test-plan §5).
+- **Liveness:** any frame from a neighbour keeps it live: a beacon, or a packet of this group. A neighbour expires 3 times the interval its last beacon stated, plus 500 ms, after its last frame. A packet refreshes a neighbour only while it's still live; once expired, only a beacon brings it back.
 - **Talker cap (hard limit):**
   - The box admits voice from at most N distinct riders. A rider counts as active if their voice was heard in the last 1 s.
   - Voice from anyone else is dropped entirely while all N slots are taken: it isn't handed to the box's phones or relayed, and it's counted. The app's talk slots (4.2) normally keep things from getting that far. This cap catches the case where several riders start at the same instant.
@@ -260,7 +263,8 @@ The board gets chosen in M1 (see hardware.md). It must be an ESP32 chip with Esp
 - **ttl:** phones send 16. The box lowers its phones' packets to its configured ttl (a knob, 1–16, default 16) before sending them on the air, and relays with ttl minus 1, only while the ttl it heard is above 1. Phones always get a frame as it arrived, so a phone's ttl count shows how many boxes relayed it.
 - **Box beacon:** sent in the clear (no secrets; the groupTag is derived one way), inside the envelope. It carries:
   - box ID and groupTag
-  - up to 16 neighbour box IDs with signal strength (the strongest ones)
+  - up to 32 neighbour box IDs with signal strength (the strongest ones)
+  - up to 8 box IDs it names as its relays
   - firmware version
   - The interval grows with the number of neighbours (5.4).
 - **Status to the phone (every second):** neighbours, signal, packet and drop counts, and capped-talker counts.
@@ -293,17 +297,17 @@ The board gets chosen in M1 (see hardware.md). It must be an ESP32 chip with Esp
 
 ### 4.10 Mesh simulator (Dart)
 
-A command-line simulation (`sim/`) of 5 to 200 boxes, in a bunched group and in a strung-out convoy. It runs the real `vroo_protocol` rules (dedupe, talker cap, relay rule, scaled timers) in the firmware's order, over one shared Wi-Fi channel. It settles how the mesh scales (U11) before any hardware exists. The model:
+A command-line simulation (`sim/`) of 5 to 200 boxes, in a bunched group and in a strung-out convoy. It runs the real `vroo_protocol` rules (the talker cap, sender-chosen relays and the scaled timers) in the firmware's order, with dedupe kept as the boxes keep it, over one shared Wi-Fi channel. It settles how the mesh scales (U11) before any hardware exists. The model:
 
 - **Places:** each is a box with its rider's phone on its hotspot, which shares the channel. One phone↔box frame (200 µs, with ACK and contention) goes up for each packet a phone sends, and one goes down for each packet its box hands over.
 - **ESP-NOW frames:** payload plus 43 bytes, at the radio's rate, after a preamble: 500 µs for long range (an assumption: Espressif doesn't publish it) and 192 µs at 1 Mbps. Contention adds 360 µs on average.
 - **Carrier sense:** a sender waits for an idle channel, then 50 µs plus 0–620 µs (phone frames: 28 µs plus 0–135 µs), and starts unless the channel is busy again. Starts within 20 µs of each other don't sense each other. A receiver loses a frame that overlaps another it can hear, its own included, and 2% at random. A place holds at most 32 frames waiting.
-- **Traffic:** talkers talk without pause, the worst case; heartbeats and box beacons at the scaled intervals; an echo for the 1st and every 5th heartbeat each phone hears from each rider.
+- **Traffic:** talkers talk without pause, the worst case; heartbeats and box beacons at the scaled intervals; an echo for the 1st and every (5 × ⌈riders ÷ 10⌉)th heartbeat each phone hears from each rider, as the phones do.
 - **Limits:**
   - It redraws a waiting sender's backoff after a busy spell instead of freezing it as 802.11 does, so it overstates collisions under heavy load.
-  - Signal strength, which picks the 16 neighbours a beacon lists, is a stand-in: by distance in a convoy, random in a bunch.
+  - Signal strength, which picks the 32 neighbours a beacon lists, is a stand-in: by distance in a convoy, random in a bunch.
   - A box and its phone share one queue of 32 frames, as if they were one transmitter, and phone frames reach, and collide, as far as box frames.
-  - Neighbour tables have no size limit, where a box keeps 64.
+  - Each box keeps 64 neighbours, as the boxes do. Heartbeats scale with group size, as §5.4 says, though the app still sends one a second (todo M2).
 
 It reports delivery within 300 ms (overall, the worst listener, and by hops apart), delay by the hops a frame took, relays per frame, the busiest box's channel use, airtime by kind, and talker-cap drops.
 
@@ -321,7 +325,11 @@ bleIos     = UUID from HKDF(groupSecret, "vroo/v1/ble-ios")[0..16]       Bluetoo
 bleAndroid = UUID from HKDF(groupSecret, "vroo/v1/ble-android")[0..16]
 ```
 
-The QR carries `vroo://join?v=1&s=<base64url(groupSecret)>&n=<group name>`. Tappable https links come in v2.
+The QR carries `vroo://join?v=1&s=<base64url(groupSecret)>&n=<group name>[&r=<relay server>]`. Tappable https links come in v2.
+
+- **The relay server** (Plan G) travels in the QR when the rider showing it has set a valid one: `r`, percent-encoded, at most 255 characters. A rider who joins from it gets that relay as their setting, since everyone in a group must use the same relay to hear each other. A QR without one leaves the setting alone.
+- **A missing, empty, over-long or badly encoded `r`** is left out, and the invite still works. QR codes made before the relay field keep working.
+- **Where the secret is kept:** the saved group (its invite) and each box's Wi-Fi password live in secure storage on the phone (D37): the iPhone's Keychain, readable once the phone has been unlocked after starting and never leaving it, or Android's encrypted storage, with the app's cloud backups turned off.
 
 ### 5.2 Envelope and packet
 
@@ -357,7 +365,7 @@ offset size field
 |---|---|
 | BOX_CONFIG `0x10`, phone → box, control port | version, type, mask, then each field whose mask bit is set, in bit order: bit0 groupTag (8), bit1 channel (u8: 1, 6, 11), bit2 password (u8 length 8–63, printable ASCII), bit3 radio speed (u8: 0 long-range 250 kbps, 1 long-range 500 kbps, 2 1 Mbps), bit4 transmit power (u8, quarter-dBm, 8–80), bit5 talker cap (u8 1–8), bit6 ttl (u8 1–16). An out-of-range value rejects the whole message. Bit 7 is ignored |
 | BOX_STATUS `0x11`, box → phones, control port, every second | 0 version · 1 type · 2 box ID u32 · 6 firmware version u16 · 8 uptime s u32 · 12 setup mode u8 · 13 phones u8 · 14 from phones u32 · 18 to phones u32 · 22 duplicates dropped u32 · 26 other groups dropped u32. Firmware 2 appends: 30 from boxes u32 · 34 to boxes u32 · 38 relayed u32 · 42 talker-cap drops u32 · 46 air drops u32 · 50 radio speed u8 · 51 transmit power u8 · 52 talker cap u8 · 53 ttl u8 · 54 least free stack u16 (bytes) · 56 least free heap u32 (bytes) · 60 neighbours u8 · 61 listed k u8 (0–16) · 62 k × (box ID u32, RSSI i8), strongest first |
-| BOX_BEACON `0x12`, box → boxes, ESP-NOW only, inside the envelope | version, type, box ID u32, firmware version u16, interval u8 (tenths of a second, 10–100), neighbours u8, listed k u8 (0–16), k × (box ID u32, RSSI i8), strongest first. At most 99 bytes with the envelope |
+| BOX_BEACON `0x12`, box → boxes, ESP-NOW only, inside the envelope | version, type, box ID u32, firmware version u16, interval u8 (tenths of a second, 10–100), neighbours u8, listed k u8 (0–32), k × (box ID u32, RSSI i8), strongest first, relays r u8 (0–8), r × box ID u32. At most 212 bytes with the envelope |
 
 "From boxes" counts envelopes heard from other boxes, beacons aside. "To boxes" counts envelopes the box broadcast: its phones' packets plus relays, without beacons. "Air drops" are sends that ESP-NOW refused. A firmware-1 box sends the first 30 bytes only.
 
@@ -400,7 +408,7 @@ Sessions are forgotten 10 minutes after their last accepted packet. A rider whos
   - Bluetooth neighbours: u8 count, then that many u32 rider IDs, for the Bluetooth relay rule
   - name
   - When diagnostics is on: lat f32, lon f32, accuracy u16. Before the first GPS fix, lat and lon are NaN.
-- **ECHO:** target u32, sentAt u32. A reply to the 1st and every 5th BEAT received from each rider, counted by the receiver: voice packets share the sender's sequence counter, so seq can't pick the beats. Used for delay and the "slow data" test.
+- **ECHO:** target u32, sentAt u32. A reply to the 1st and every (5 × ⌈riders ÷ 10⌉)th BEAT received from each rider (every 5th up to 10 riders), counted by the receiver: voice packets share the sender's sequence counter, so seq can't pick the beats. Used for delay and the "slow data" test.
 - **FILL:** VOICE-sized, relayed but not played. It drives "pretend extra talkers" in diagnostics builds.
 
 ### 5.4 Timers and limits (all tunable)
@@ -414,7 +422,7 @@ Sessions are forgotten 10 minutes after their last accepted packet. A rider whos
 | Box disconnected warning | after 10 s |
 | Alone warning | after 4 s, then repeated every 60 s |
 | Talker cap N | 4 |
-| Echo | on every 5th heartbeat |
+| Echo | the 1st and every (5 × ⌈riders ÷ 10⌉)th heartbeat from each rider: every 5th up to 10 riders, so a group's echoes don't grow with the square of its size |
 | Slow data | over 10% loss or over 600 ms round trip, across 5 s |
 | Bluetooth-off hysteresis | 30 s |
 | Dedupe window | 10 s |
@@ -549,6 +557,7 @@ A long press of the box's button returns it to setup mode, in case the phone tha
 | QR | `flutter_zxing` (built on ZXing) to scan and read from photos, `qr_flutter` to show | Decided. Live scanning fails on iPhone (todo). `mobile_scanner` isn't an option: its Android version relies on Google's proprietary ML Kit (D34) |
 | Android background | Foreground service, e.g. `flutter_foreground_task` | Evaluate in M1 |
 | Diagnostics GPS | The phones' own location services, through `vroo_audio` | Decided (D35) |
+| Secrets on the phone | `flutter_secure_storage` (BSD-3; the iPhone's Keychain, and on Android Google's open-source Tink, Apache-2.0) | Decided (D37) |
 | Relay server, simulator | Dart, `dart:io` UDP | Decided |
 
 "Evaluate" means: try the package on real phones against the behaviour it must have (section 4). If anything required fails, write our own thin module instead. Every dependency must have a permissive licence, such as MIT, BSD or Apache-2.0, and never a copyleft one such as GPL, so Vroo can be licensed closed as well as open. No proprietary SDKs either (D34). Record each one's licence when it's added.

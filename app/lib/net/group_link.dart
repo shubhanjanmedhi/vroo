@@ -442,10 +442,10 @@ class GroupLink {
       ..onCall = beat.flags & BeatFlags.onCall != 0
       ..hasBox = beat.flags & BeatFlags.hasBox != 0
       ..hasInternet = beat.flags & BeatFlags.hasInternet != 0;
-    // Echo the 1st and every 5th heartbeat from each rider, counted here: voice packets share the sender's sequence
-    // counter, so its heartbeats' seq values can't pick them.
+    // Echo the 1st and every echoEvery-th heartbeat from each rider (every 5th up to 10 riders), counted here: voice
+    // packets share the sender's sequence counter, so its heartbeats' seq values can't pick them.
     final heard = _beatsHeard[h.src] = (_beatsHeard[h.src] ?? 0) + 1;
-    if (heard % 5 == 1) {
+    if (heard % echoEvery(_peers.length + 1) == 1) {
       unawaited(_send(PacketType.echo, encodeEcho(Echo(target: h.src, sentAtMs: beat.sentAtMs))));
     }
     _emit();

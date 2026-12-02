@@ -23,6 +23,24 @@ void main() {
     expect(r.relaysPerFrame, inInclusiveRange(1, 7));
     expect(r.voiceDelivery, 1.0);
   });
+  test('a big bunch carries voice without relays', () {
+    // 40 boxes that all hear each other: beacons list only 32 each, and still nobody is two hops away. The warm-up
+    // outlasts the start of a ride, when every phone echoes every rider's first heartbeat.
+    final r = runScenario(Scenario(boxes: 40, talkers: 1, seconds: 2, idealChannel: true, warmupMs: 10000));
+    expect(r.relaysPerFrame, 0);
+    expect(r.voiceDelivery, 1.0);
+  });
+  test('beyond 64 boxes in range, nobody relays', () {
+    // A box keeps 64 neighbours, so with 80 around it can't tell a forgotten neighbour from a box two hops away.
+    final r = runScenario(Scenario(boxes: 80, talkers: 1, seconds: 2, idealChannel: true, warmupMs: 10000));
+    expect(r.relaysPerFrame, 0);
+  });
+  test('a line delivers as the Plan C rule did, with no more relays', () {
+    // Plan C's rule gave 83.6% and 6.34 relays per frame here.
+    final r = runScenario(Scenario(boxes: 10, layout: Layout.convoy, hearRange: 2, talkers: 1, seconds: 20));
+    expect(r.voiceDelivery, greaterThanOrEqualTo(0.80));
+    expect(r.relaysPerFrame, lessThanOrEqualTo(7));
+  });
   test('with six talkers each box carries at most four', () {
     final r = runScenario(Scenario(boxes: 6, talkers: 6, seconds: 2, idealChannel: true));
     expect(r.capDrops, greaterThan(0));

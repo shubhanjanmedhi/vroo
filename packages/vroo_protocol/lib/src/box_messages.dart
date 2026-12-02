@@ -9,7 +9,10 @@ import 'dart:typed_data';
 import 'constants.dart';
 
 const _version = 1;
-const _statusSize = 30, _meshStatusSize = 62, _beaconSize = 19, _maxListed = 16;
+const _statusSize = 30, _meshStatusSize = 62, _beaconSize = 19, _statusListed = 16;
+
+/// A beacon lists at most this many neighbours, and names at most this many relays.
+const maxBeaconListed = 32, maxBeaconRelays = 8;
 const _passwordChars = 'abcdefghjkmnpqrstuvwxyz23456789';
 
 /// The speed boxes talk to each other at. The wire value is the index.
@@ -285,7 +288,7 @@ BoxStatus? decodeBoxStatus(Uint8List b) {
 BoxMesh? _decodeMesh(Uint8List b, ByteData d) {
   if (b.length < _meshStatusSize) return null;
   final k = b[61];
-  if (k > _maxListed || b.length < _meshStatusSize + 5 * k || b[50] >= BoxRadio.values.length) return null;
+  if (k > _statusListed || b.length < _meshStatusSize + 5 * k || b[50] >= BoxRadio.values.length) return null;
   return BoxMesh(
     rxFromBoxes: d.getUint32(30),
     txToBoxes: d.getUint32(34),
@@ -312,6 +315,7 @@ class BoxBeacon {
     required this.intervalMs,
     required this.neighbourCount,
     required this.listed,
+    required this.relays,
   });
 
   final int boxId, fwVersion;
@@ -322,24 +326,29 @@ class BoxBeacon {
   /// Its live neighbours.
   final int neighbourCount;
 
-  /// The strongest of them, strongest first: at most 16.
+  /// The strongest of them, strongest first: at most 32.
   final List<BoxNeighbour> listed;
+
+  /// The neighbours it names to relay for it (box IDs): at most 8.
+  final List<int> relays;
 
   (int, int, int, int) get _fields => (boxId, fwVersion, intervalMs, neighbourCount);
 
   @override
-  bool operator ==(Object other) => other is BoxBeacon && other._fields == _fields && _sameList(other.listed, listed);
+  bool operator ==(Object other) =>
+      other is BoxBeacon && other._fields == _fields && _sameList(other.listed, listed) && _sameList(other.relays, relays);
 
   @override
-  int get hashCode => Object.hash(_fields, Object.hashAll(listed));
+  int get hashCode => Object.hash(_fields, Object.hashAll(listed), Object.hashAll(relays));
 
   @override
-  String toString() => 'BoxBeacon$_fields$listed';
+  String toString() => 'BoxBeacon$_fields$listed relays $relays';
 }
 
-/// groupTag ‖ beacon: 19 bytes, plus 5 per listed neighbour.
+/// groupTag ‖ beacon: 20 bytes, plus 5 per listed neighbour and 4 per relay.
 Uint8List encodeBoxBeacon(Uint8List groupTag, BoxBeacon b) {
-  final d = ByteData(_beaconSize + 5 * b.listed.length)
+  final relaysAt = _beaconSize + 5 * b.listed.length;
+  final d = ByteData(relaysAt + 1 + 4 * b.relays.length)
     ..setUint8(groupTagSize, _version)
     ..setUint8(groupTagSize + 1, BoxMsgType.beacon)
     ..setUint32(groupTagSize + 2, b.boxId)
@@ -348,18 +357,25 @@ Uint8List encodeBoxBeacon(Uint8List groupTag, BoxBeacon b) {
     ..setUint8(groupTagSize + 9, b.neighbourCount)
     ..setUint8(groupTagSize + 10, b.listed.length);
   _putNeighbours(d, _beaconSize, b.listed);
+  d.setUint8(relaysAt, b.relays.length);
+  for (final (i, id) in b.relays.indexed) {
+    d.setUint32(relaysAt + 1 + 4 * i, id);
+  }
   return d.buffer.asUint8List()..setRange(0, groupTagSize, groupTag);
 }
 
-/// Null unless [frame] is a well-formed beacon: at most 16 listed, all inside the frame, and an interval of 1–10 s.
+/// Null unless [frame] is a well-formed beacon: an interval of 1–10 s, and at most 32 listed and 8 relays, all inside
+/// the frame.
 ({Uint8List groupTag, BoxBeacon beacon})? decodeBoxBeacon(Uint8List frame) {
   if (frame.length < _beaconSize ||
       frame[groupTagSize] != _version ||
       frame[groupTagSize + 1] != BoxMsgType.beacon) {
     return null;
   }
-  final tenths = frame[groupTagSize + 8], k = frame[groupTagSize + 10];
-  if (tenths < 10 || tenths > 100 || k > _maxListed || frame.length < _beaconSize + 5 * k) return null;
+  final tenths = frame[groupTagSize + 8], k = frame[groupTagSize + 10], relaysAt = _beaconSize + 5 * k;
+  if (tenths < 10 || tenths > 100 || k > maxBeaconListed || frame.length <= relaysAt) return null;
+  final r = frame[relaysAt];
+  if (r > maxBeaconRelays || frame.length < relaysAt + 1 + 4 * r) return null;
   final d = ByteData.sublistView(frame);
   return (
     groupTag: frame.sublist(0, groupTagSize),
@@ -369,6 +385,7 @@ Uint8List encodeBoxBeacon(Uint8List groupTag, BoxBeacon b) {
       intervalMs: tenths * 100,
       neighbourCount: frame[groupTagSize + 9],
       listed: _neighbours(d, _beaconSize, k),
+      relays: [for (var i = 0; i < r; i++) d.getUint32(relaysAt + 1 + 4 * i)],
     ),
   );
 }
